@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSSuperx — Icon Studio</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  :root{
+    --bg:#06070B; --surface:#0D1017; --surface2:#131824; --line:#242C3E; --line-soft:#19202E;
+    --text:#F3EDE5; --muted:#8D97AC; --signal:#FF8A1F; --ember:#FFB020; --crimson:#FF3D6E;
+    --violet:#8B5CF6; --cyan:#22D3EE; --lime:#A3E635;
+    --grad:linear-gradient(115deg,#FF9A1F,#FF3D6E 52%,#8B5CF6);
+    --action:linear-gradient(115deg,#FFB020,#FF8A1F);
+  }
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+    font:400 14px/1.55 "Segoe UI",Inter,system-ui,-apple-system,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;position:relative;overflow-x:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background:
+      radial-gradient(720px 420px at 6% -8%,rgba(255,138,31,.30),transparent 68%),
+      radial-gradient(640px 460px at 100% 0%,rgba(139,92,246,.28),transparent 70%),
+      radial-gradient(760px 520px at 50% 118%,rgba(34,211,238,.16),transparent 72%);
+  }
+  body::after{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.05;mix-blend-mode:overlay;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .wrap{position:relative;z-index:2;max-width:1180px;margin:0 auto;padding:30px 22px 60px}
+
+  header.masthead{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:26px}
+  header.masthead svg{width:44px;height:44px;filter:drop-shadow(0 6px 18px rgba(255,138,31,.45))}
+  h1{margin:0;font-size:26px;letter-spacing:-.5px}
+  .kicker{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--muted)}
+  .lede{max-width:62ch;color:var(--muted);margin:0 0 26px;font-size:13.5px}
+  .lede b{color:var(--text);font-weight:600}
+
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+  @media (max-width:940px){.layout{grid-template-columns:1fr}}
+
+  .panel{background:linear-gradient(180deg,var(--surface),rgba(6,7,11,.6));border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 30px 60px -40px #000}
+  .panel h2{margin:0 0 4px;font-size:14px;letter-spacing:.02em}
+  .panel .hint{margin:0 0 16px;font-size:11.5px;color:var(--muted)}
+
+  .stage{display:grid;place-items:center;padding:26px;border-radius:16px;border:1px solid var(--line-soft);
+    background:
+      linear-gradient(45deg,rgba(255,255,255,.022) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.022) 75%) 0 0/22px 22px,
+      linear-gradient(45deg,rgba(255,255,255,.022) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.022) 75%) 11px 11px/22px 22px,
+      var(--surface2);
+  }
+  #preview{width:264px;height:264px;image-rendering:auto;filter:drop-shadow(0 22px 40px rgba(0,0,0,.6))}
+
+  .strip{display:flex;gap:18px;align-items:flex-end;justify-content:center;flex-wrap:wrap;margin-top:18px}
+  .chip{display:flex;flex-direction:column;align-items:center;gap:7px}
+  .chip canvas{border-radius:8px}
+  .chip span{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+
+  .mocks{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+  @media (max-width:560px){.mocks{grid-template-columns:1fr}}
+  .toolbar{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:12px;font-size:11.5px}
+  .toolbar.dark{background:#202124;color:#E8EAED;border:1px solid #303134}
+  .toolbar.light{background:#F1F3F4;color:#3C4043;border:1px solid #DADCE0}
+  .toolbar canvas{width:16px;height:16px;flex:none}
+  .toolbar .omni{flex:1;height:18px;border-radius:9px;background:rgba(128,128,128,.22)}
+  .toolbar .badge{font-size:9px;font-weight:700;padding:1px 5px;border-radius:999px;background:#FF3D6E;color:#fff}
+
+  .rail{position:sticky;top:20px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 40px);overflow-y:auto;padding-right:4px}
+  .rail::-webkit-scrollbar{width:10px}
+  .rail::-webkit-scrollbar-track{background:rgba(19,24,36,.7);border-radius:999px}
+  .rail::-webkit-scrollbar-thumb{border-radius:999px;border:2px solid transparent;background-clip:padding-box;background-color:rgba(255,138,31,.55)}
+  .rail::-webkit-scrollbar-thumb:hover{background-color:var(--signal)}
+  .panel .scrollarea::-webkit-scrollbar{width:10px}
+
+  .ctrl{display:flex;flex-direction:column;gap:6px;padding:9px 0;border-bottom:1px solid var(--line-soft)}
+  .ctrl:last-of-type{border-bottom:0}
+  .ctrl .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .ctrl label{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .ctrl output{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--signal);font-weight:600}
+
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer}
+  input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:999px;background:linear-gradient(90deg,var(--signal),var(--crimson),var(--violet))}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#FFF7EE;border:2px solid var(--signal);box-shadow:0 2px 8px rgba(0,0,0,.6);transition:transform .12s ease}
+  input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.14)}
+  input[type=range]:focus-visible{outline:2px solid var(--cyan);outline-offset:4px;border-radius:8px}
+
+  select,input[type=number]{width:100%;font:inherit;font-size:12.5px;color:var(--text);background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:7px 9px;outline:none}
+  select{appearance:none;cursor:pointer;padding-right:26px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%238D97AC' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 9px center;background-size:10px}
+  select:focus,input[type=number]:focus{border-color:var(--signal);box-shadow:0 0 0 3px rgba(255,138,31,.22)}
+
+  .stepper{display:flex;align-items:center;gap:8px}
+  .stepper button{width:30px;height:30px;border-radius:9px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-size:16px;line-height:1;cursor:pointer;transition:border-color .15s ease,transform .12s ease}
+  .stepper button:hover{border-color:var(--signal);transform:translateY(-1px)}
+  .stepper b{flex:1;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+
+  .switchrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-soft)}
+  .switch{position:relative;width:42px;height:23px;flex:none}
+  .switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;width:100%;height:100%}
+  .track{position:absolute;inset:0;border-radius:999px;background:var(--surface2);border:1px solid var(--line);transition:background .18s ease}
+  .knob{position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--muted);transition:transform .2s cubic-bezier(.3,1.4,.5,1),background .18s ease}
+  .switch input:checked~.track{background:var(--action);border-color:transparent}
+  .switch input:checked~.knob{transform:translateX(19px);background:#1A0B02}
+  .switch input:focus-visible~.track{box-shadow:0 0 0 3px rgba(34,211,238,.35)}
+
+  .btn{font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;border-radius:10px;padding:9px 12px;border:1px solid var(--line);background:var(--surface2);color:var(--text);transition:transform .12s ease,border-color .16s ease}
+  .btn:hover{border-color:var(--signal);transform:translateY(-1px)}
+  .btn:active{transform:translateY(0) scale(.98)}
+  .btn.primary{background:var(--action);color:#1A0B02;border-color:transparent;box-shadow:0 10px 24px -14px var(--signal)}
+  .btn.wide{width:100%}
+  .btnrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+
+  .note{margin-top:14px;padding:11px 12px;border-radius:12px;border:1px solid var(--line-soft);background:rgba(34,211,238,.06);font-size:11.5px;color:var(--muted);line-height:1.6}
+  .note b{color:var(--cyan)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:var(--ember)}
+  pre.snippet{margin:10px 0 0;padding:11px;border-radius:12px;background:#05070C;border:1px solid var(--line);overflow-x:auto;font-size:11px;line-height:1.6;color:#C8D2E4}
+  pre.snippet::-webkit-scrollbar{height:9px}
+  pre.snippet::-webkit-scrollbar-track{background:#0B0F17;border-radius:999px}
+  pre.snippet::-webkit-scrollbar-thumb{background:rgba(255,138,31,.55);border-radius:999px}
+
+  .flash{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:20;padding:10px 16px;border-radius:12px;background:var(--surface2);border:1px solid var(--signal);font-size:12.5px;box-shadow:0 20px 40px -22px #000;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease}
+  .flash.on{opacity:1;transform:translateX(-50%) translateY(-6px)}
+  :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="masthead">
+    <svg viewBox="0 0 128 128" aria-hidden="true">
+      <defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9A1F"/><stop offset=".52" stop-color="#FF3D6E"/><stop offset="1" stop-color="#7C3AED"/></linearGradient></defs>
+      <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#mg)"/>
+      <g fill="none" stroke="#FFF7EE" stroke-width="13" stroke-linecap="round"><path d="M42 52a34 34 0 0 1 34 34"/><path d="M42 24a62 62 0 0 1 62 62"/></g>
+      <circle cx="42" cy="86" r="12" fill="#FFF7EE"/>
+    </svg>
+    <div>
+      <div class="kicker">RSSuperx</div>
+      <h1>Icon Studio</h1>
+    </div>
+  </header>
+
+  <p class="lede">The toolbar mark is <b>drawn live by the extension</b> — it already replaces the grey letter tile, no files needed. Use this studio to tune the mark and export matching <b>PNG assets</b> for the Chrome listing and the <code>chrome://extensions</code> card.</p>
+
+  <div class="layout">
+    <section class="panel">
+      <h2>Live mark</h2>
+      <p class="hint">Every control on the right redraws this instantly, at full export quality.</p>
+      <div class="stage"><canvas id="preview" width="512" height="512"></canvas></div>
+
+      <div class="strip">
+        <div class="chip"><canvas id="p16" width="16" height="16"></canvas><span>16 px</span></div>
+        <div class="chip"><canvas id="p32" width="32" height="32"></canvas><span>32 px</span></div>
+        <div class="chip"><canvas id="p48" width="48" height="48"></canvas><span>48 px</span></div>
+        <div class="chip"><canvas id="p128" width="128" height="128"></canvas><span>128 px</span></div>
+      </div>
+
+      <div class="mocks">
+        <div class="toolbar dark"><canvas id="mockDark" width="32" height="32"></canvas><span>RSSuperx</span><span class="omni"></span><span class="badge">7</span></div>
+        <div class="toolbar light"><canvas id="mockLight" width="32" height="32"></canvas><span>RSSuperx</span><span class="omni"></span><span class="badge">7</span></div>
+      </div>
+
+      <div class="note">
+        <b>Install the exported PNGs:</b> create an <code>icons/</code> folder next to <code>manifest.json</code>, drop the four files in, then paste the snippet below into your manifest and reload the extension.
+        <pre class="snippet" id="snippet"></pre>
+      </div>
+    </section>
+
+    <aside class="panel rail">
+      <div>
+        <h2>Controls</h2>
+        <p class="hint">Applied live · nothing is hidden behind a menu.</p>
+      </div>
+
+      <div class="ctrl">
+        <div class="top"><label for="palette">Palette</label></div>
+        <select id="palette">
+          <option value="signal">Signal — orange → magenta → violet</option>
+          <option value="ember">Ember — amber → crimson</option>
+          <option value="broadcast">Broadcast — cyan → lime</option>
+          <option value="violet">Violet — indigo → magenta</option>
+          <option value="terminal">Terminal — phosphor green</option>
+          <option value="slate">Slate — idle graphite</option>
+        </select>
+      </div>
+
+      <div class="ctrl"><div class="top"><label for="angle">Gradient angle</label><output id="angleOut">115°</output></div><input type="range" id="angle" min="0" max="360" step="1" value="115"></div>
+      <div class="ctrl"><div class="top"><label for="radius">Corner radius</label><output id="radiusOut">30</output></div><input type="range" id="radius" min="0" max="64" step="1" value="30"></div>
+      <div class="ctrl"><div class="top"><label for="scale">Glyph scale</label><output id="scaleOut">100%</output></div><input type="range" id="scale" min="60" max="130" step="1" value="100"></div>
+      <div class="ctrl"><div class="top"><label for="weight">Arc thickness</label><output id="weightOut">13</output></div><input type="range" id="weight" min="5" max="22" step="1" value="13"></div>
+      <div class="ctrl"><div class="top"><label for="dot">Dot radius</label><output id="dotOut">12</output></div><input type="range" id="dot" min="5" max="22" step="1" value="12"></div>
+      <div class="ctrl"><div class="top"><label for="glow">Glow</label><output id="glowOut">14</output></div><input type="range" id="glow" min="0" max="40" step="1" value="14"></div>
+      <div class="ctrl"><div class="top"><label for="rotate">Glyph rotation</label><output id="rotateOut">0°</output></div><input type="range" id="rotate" min="-45" max="45" step="1" value="0"></div>
+      <div class="ctrl"><div class="top"><label for="sheen">Sheen</label><output id="sheenOut">24%</output></div><input type="range" id="sheen" min="0" max="60" step="1" value="24"></div>
+
+      <div class="ctrl">
+        <div class="top"><label>Arc count</label></div>
+        <div class="stepper"><button type="button" id="arcMinus" aria-label="Fewer arcs">−</button><b id="arcCount">2</b><button type="button" id="arcPlus" aria-label="More arcs">+</button></div>
+      </div>
+
+      <div class="switchrow"><label for="tile">Tile background</label><span class="switch"><input type="checkbox" id="tile" checked><span class="track"></span><span class="knob"></span></span></div>
+      <div class="switchrow"><label for="grain">Grain overlay</label><span class="switch"><input type="checkbox" id="grain"><span class="track"></span><span class="knob"></span></span></div>
+      <div class="switchrow"><label for="autoSimplify">Simplify at 16 px</label><span class="switch"><input type="checkbox" id="autoSimplify" checked><span class="track"></span><span class="knob"></span></span></div>
+
+      <div class="ctrl">
+        <div class="top"><label for="exportSize">Export size</label></div>
+        <select id="exportSize"><option>16</option><option>32</option><option>48</option><option selected>128</option><option>512</option></select>
+      </div>
+
+      <div class="btnrow">
+        <button class="btn" id="reset">Reset</button>
+        <button class="btn" id="random">Randomize</button>
+      </div>
+      <div class="btnrow">
+        <button class="btn primary" id="download">Download PNG</button>
+        <button class="btn primary" id="downloadAll">Download all 4</button>
+      </div>
+      <button class="btn wide" id="copy" style="margin-top:8px">Copy manifest snippet</button>
+    </aside>
+  </div>
+</div>
+
+<div class="flash" id="flash"></div>
+<script src="icons.js"></script>
+</body>
+</html>
