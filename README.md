@@ -1,70 +1,70 @@
 # RSSuperx
 
-A minimalist, dark-themed RSS feed notifier for Chrome. 
+A dark, signal-clean RSS inbox that lives in your Chrome toolbar. New items show up as a badge number, clicking an item opens it and clears it, and nothing you have already seen ever comes back.
 
-RSSuperx is designed for people who just want to know when a website updates, without the clutter, paywalls, or complex interfaces of traditional RSS readers. It tracks your feeds in the background, shows an unread badge number on the extension icon, and lets you click-to-clear items as you read them.
+No accounts. No servers. No analytics. Everything is stored locally in your browser.
 
-## ✨ Features
+## Features
 
-- **3 Themes:** Black, Dim, Light.
-- **Check Interval:** The Check every dropdown to select between 1 minute, 5 minutes, 15 minutes, 30 minutes, 1 hour.
-- **Click-to-Clear:** Click an article to open it in a new tab and automatically clear it from your notification list.
-- **Smart "Seen" Memory:** If you dismiss an item or clear your list, the extension remembers it. Old articles will never reappear as "new" updates.
-- **Auto-Fetch Feed Names:** Leave the name field blank when adding a feed, and RSSuperx will automatically extract the site's title from the RSS/Atom XML.
-- **Feed Health Status:** Green, red, and gray status dots let you know if a feed is working, broken, or hasn't been checked yet.
-- **Unread Counters:** See exactly how many new items each specific feed has generated.
-- **Export & Import:** Back up your subscriptions and seen-memory to a JSON file. Easily restore them if you change computers or reinstall Chrome.
-- **Zero Tracking:** 100% of your data (feeds, settings, seen items) is stored locally in your browser using `chrome.storage.local`. No cloud accounts, no analytics, no telemetry.
+- **Live unread badge** with a generated toolbar icon that shifts from graphite to a full-colour signal gradient when new items arrive.
+- **Click-to-clear inbox** — opening an item marks it read and removes it from the list instantly.
+- **Seen memory** — dismissed and cleared items are remembered per feed, so old posts never resurface.
+- **Preview drawer** — read the feed summary, copy the link, or dismiss without leaving the popup.
+- **Undo** — dismiss all, remove feed, import and reset are all reversible for 10 seconds.
+- **Feed health** — green / red / grey status dots with the exact error and last-checked time on hover.
+- **Auto naming** — leave the name blank and the feed's own title is used; rename any feed inline.
+- **Search, filter and sort** — by text, by feed, newest / oldest / by feed / A–Z. Your view is remembered.
+- **Conditional requests** — ETag and Last-Modified support means unchanged feeds cost almost no bandwidth.
+- **Four themes** — Midnight, Graphite, Daylight and Terminal, plus a compact density mode.
+- **Adjustable polling** — 1, 5, 15, 30 or 60 minutes, applied immediately.
+- **Backups** — export/import a JSON file containing feeds, seen history and settings.
 
-## 🚀 Installation (Unpacked)
+## Install
 
-Since this is a personal utility extension, it is loaded directly into Chrome as an "unpacked" extension.
+1. Download this repository (**Code → Download ZIP**) and extract it to a permanent folder.
+2. Open `chrome://extensions`.
+3. Enable **Developer mode** (top right).
+4. Click **Load unpacked** and select the folder containing `manifest.json`.
+5. Pin RSSuperx from the puzzle-piece menu.
 
-1. **Download the code:**
-   - Click the green **Code** button at the top of this repository and select **Download ZIP**.
-   - Extract the ZIP file to a permanent folder on your computer (e.g., `Documents/RSSuperx`).
-   *(Note: Do not delete or move this folder after installing, or Chrome will lose access to the extension files.)*
+The toolbar icon is drawn at runtime, so the extension works immediately with no image assets.
 
-2. **Load into Chrome:**
-   - Open Chrome and navigate to `chrome://extensions/`
-   - Toggle on **Developer mode** in the top right corner.
-   - Click the **Load unpacked** button in the top left.
-   - Select the (`RSSuperx`) folder.
+## Usage
 
-3. **Pin the extension:**
-   - Click the puzzle piece icon in your Chrome toolbar.
-   - Find **RSSuperx** and click the pin icon so it stays visible on your toolbar.
+**Add a feed** — open the **Feeds** tab, paste a direct RSS/Atom URL, optionally name it, press **Add**. Existing items are marked as seen, so only future posts notify you.
 
-## 📖 How to Use
+**Read** — the **Inbox** tab lists unread items. Click a title to open and clear it. Use `i` to preview, `×` to dismiss without opening.
 
-### Adding a Feed
-1. Click the RSSuperx icon.
-2. Paste the RSS or Atom feed URL (e.g., `https://gogetasuperx.github.io/Steam-Games-GogetaSuperx/rss.xml`).
-3. *(Optional)* Type a custom name. If you leave it blank, RSSuperx will grab the official feed title automatically.
-4. Click **Add feed**.
+**Tune** — the **Settings** tab holds theme, density, polling interval, tab behaviour, confirmations, labels, timestamps, library stats and data tools.
 
-### Reading & Clearing
-- When the badge number shows new items, click the extension icon.
-- Click any article title to open it in a new tab. It will instantly disappear from the list and the badge number will decrease.
-- If you just want to ignore everything, click the **Dismiss all** button at the top.
+**Keyboard** — `/` jumps to search, `Esc` closes the drawer or toast.
 
-### Managing Feeds
-- **Rename:** Click the text box next to any feed and type a new name. It saves automatically when you click away.
-- **Remove:** Click the **Remove** button. You will be asked to confirm before the feed is deleted.
+## Icon assets
 
-### Backing up your data
-Because this is an unpacked extension, moving the folder or clearing your browser data can wipe your subscriptions. Use the backup feature!
-- **Export:** Click **Export** to download a `.json` file containing your feeds and history.
-- **Import:** Click **Import** and select your `.json` file to restore your setup.
+Open `icons.html` in a browser to launch the Icon Studio: a live mark with palette, gradient angle, corner radius, glyph scale, arc thickness, dot radius, glow, rotation, sheen, arc count, background, grain and 16 px simplification — all applied instantly, with reset, randomize and PNG export at 16 / 32 / 48 / 128 / 512.
 
-## 🔒 Permissions Explained
+To use static PNGs as well, create `icons/`, drop the four exported files in, and merge the copied snippet into `manifest.json`.
 
-- **`<all_urls>`**: Required so the extension can fetch RSS/Atom XML files from any website you choose to subscribe to.
-- **`storage`**: Used to save your feed list, settings, and "seen" memory locally on your device.
-- **`alarms`**: Used to wake up the background script periodically (every 1 minute) to check your feeds for new updates.
+## Files
 
-## 🛠️ Tech Stack
+| File | Purpose |
+| --- | --- |
+| `manifest.json` | Manifest V3 declaration |
+| `background.js` | Polling, parsing, seen memory, badge and runtime icon |
+| `popup.html` | Popup structure and theme system |
+| `popup.js` | Inbox, feeds, settings, undo, backups |
+| `icons.html` / `icons.js` | Optional Icon Studio and PNG export |
 
-- Vanilla JavaScript (No heavy frameworks)
-- Manifest V3
-- Pure CSS Dark Theme
+## Permissions
+
+- `storage` — feeds, items, seen history and settings, locally.
+- `alarms` — wakes the worker on your chosen interval.
+- `<all_urls>` — required to fetch feeds from any site you subscribe to.
+
+## Troubleshooting
+
+**A feed shows a red dot** — hover it. `HTTP 404` means the URL moved, `Not an RSS/Atom feed` means you pasted a page instead of a feed, `Timed out` or `Could not fetch feed` usually means the site is blocking or offline.
+
+**Nothing new appears** — check the interval in Settings and press the refresh button in the header for an immediate pass.
+
+**Lost your library after moving the folder** — unpacked extension storage is tied to the extension ID. Export a backup before moving, then import it afterwards.
