@@ -232,4 +232,255 @@
   .switch { position: relative; width: 40px; height: 22px; flex: none; }
   .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
   .track { position: absolute; inset: 0; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); transition: background .18s ease, border-color .18s ease; }
-  .knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition:
+  .knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .18s cubic-bezier(.3,1.4,.5,1), background .18s ease; }
+  .switch input:checked ~ .track { background: var(--grad-action); border-color: transparent; }
+  .switch input:checked ~ .knob { transform: translateX(18px); background: var(--onaction); }
+  .switch input:focus-visible ~ .track { box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 35%, transparent); }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .stat { padding: 8px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-soft); text-align: center; }
+  .stat b { display: block; font-size: 15px; background: var(--grad-brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stat span { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .datarow { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* ---- footer ---- */
+  .status {
+    display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+    border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted);
+    background: color-mix(in srgb, var(--surface) 75%, transparent);
+  }
+  .status .dot { width: 7px; height: 7px; }
+  .status .right { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  /* ---- overlays ---- */
+  .modal, .drawer { position: absolute; inset: 0; z-index: 40; }
+  .modal { display: grid; place-items: center; background: var(--scrim); backdrop-filter: blur(3px); animation: fade .16s ease both; }
+  .card {
+    width: 330px; padding: 16px; border-radius: 16px; background: var(--overlay);
+    border: 1px solid var(--line); box-shadow: var(--shadow); animation: rise .2s ease both;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 14px; }
+  .card p { margin: 0 0 14px; font-size: 12px; color: var(--muted); line-height: 1.5; word-break: break-word; }
+  .card .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+  .drawer { display: flex; align-items: flex-end; background: var(--scrim); backdrop-filter: blur(3px); animation: fade .16s ease both; }
+  .sheet {
+    width: 100%; max-height: 84%; overflow-y: auto; padding: 14px;
+    border-radius: 18px 18px 0 0; background: var(--overlay); border-top: 2px solid transparent;
+    border-image: var(--grad-brand) 1; box-shadow: var(--shadow); animation: slideup .24s cubic-bezier(.2,.9,.3,1) both;
+  }
+  .sheet h3 { margin: 0 0 6px; font-size: 14px; line-height: 1.35; }
+  .sheet .meta { font-size: 10.5px; color: var(--muted); margin-bottom: 10px; }
+  .sheet p { margin: 0 0 14px; font-size: 12px; line-height: 1.6; color: color-mix(in srgb, var(--text) 86%, var(--muted)); }
+  .sheet .row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  .toast {
+    position: absolute; left: 12px; right: 12px; bottom: 40px; z-index: 50;
+    display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+    border-radius: 12px; background: var(--overlay); border: 1px solid var(--line);
+    box-shadow: var(--shadow); font-size: 12px; animation: slideup .22s ease both;
+  }
+  .toast .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--grad-live); border-radius: 0 0 12px 12px; animation: drain 10s linear forwards; }
+  .toast span { flex: 1; }
+
+  #fatalError {
+    position: absolute; left: 10px; right: 10px; bottom: 38px; z-index: 60; margin: 0;
+    padding: 8px; border-radius: 10px; font-size: 10.5px; white-space: pre-wrap;
+    color: var(--crimson); background: var(--overlay); border: 1px solid var(--crimson);
+  }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slideup { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+  @keyframes drain { from { width: 100%; } to { width: 0%; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  }
+</style>
+</head>
+<body data-theme="black" data-density="comfortable">
+  <div class="aurora" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="top">
+    <svg class="mark" viewBox="0 0 128 128" aria-hidden="true">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#FF9A1F"/><stop offset=".52" stop-color="#FF3D6E"/><stop offset="1" stop-color="#7C3AED"/>
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#bg)"/>
+      <rect x="2" y="2" width="124" height="124" rx="30" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="2"/>
+      <g fill="none" stroke="#FFF7EE" stroke-width="13" stroke-linecap="round">
+        <path d="M42 52a34 34 0 0 1 34 34"/>
+        <path d="M42 24a62 62 0 0 1 62 62"/>
+      </g>
+      <circle cx="42" cy="86" r="12" fill="#FFF7EE"/>
+    </svg>
+    <div class="brand"><b>RSSuperx</b><span>signal inbox</span></div>
+    <span class="pill" id="brandUnread" data-zero="1">0</span>
+    <button class="iconbtn" id="btnCheck" title="Check all feeds now" aria-label="Check all feeds now">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+    </button>
+    <button class="iconbtn" id="btnExport" title="Export backup" aria-label="Export backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/></svg>
+    </button>
+    <button class="iconbtn" id="btnImport" title="Import backup" aria-label="Import backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M4 20h16"/></svg>
+    </button>
+    <input type="file" id="importFile" accept=".json,application/json" hidden>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab" id="tabInbox" role="tab" data-tab="inbox" aria-selected="true">Inbox <i id="tabInboxCount">0</i></button>
+    <button class="tab" id="tabFeeds" role="tab" data-tab="feeds" aria-selected="false">Feeds <i id="tabFeedsCount">0</i></button>
+    <button class="tab" id="tabSettings" role="tab" data-tab="settings" aria-selected="false">Settings</button>
+  </nav>
+
+  <main class="stage">
+    <section class="panel is-active" id="panelInbox" role="tabpanel">
+      <div class="toolbar">
+        <input type="text" id="searchInput" class="grow" placeholder="Search new items…  ( / )" aria-label="Search new items">
+        <select id="feedFilter" aria-label="Filter by feed"><option value="all">All feeds</option></select>
+        <select id="sortSelect" aria-label="Sort items">
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+          <option value="feed">By feed</option>
+          <option value="title">A–Z</option>
+        </select>
+        <button class="btn tiny" id="btnDismissAll">Dismiss all</button>
+      </div>
+      <div class="scroll"><ul id="itemList"></ul><div id="inboxEmpty" hidden></div></div>
+    </section>
+
+    <section class="panel" id="panelFeeds" role="tabpanel">
+      <div class="addgrid">
+        <input type="text" id="feedName" placeholder="Name (optional)" aria-label="Feed name">
+        <input type="url" id="feedUrl" placeholder="https://example.com/feed.xml" aria-label="Feed URL">
+        <button class="btn primary" id="btnAddFeed">Add</button>
+        <div class="err" id="feedError"></div>
+      </div>
+      <div class="toolbar">
+        <input type="text" id="feedSearch" class="grow" placeholder="Filter feeds…" aria-label="Filter feeds">
+      </div>
+      <div class="scroll"><ul id="feedList"></ul><div id="feedsEmpty" hidden></div></div>
+    </section>
+
+    <section class="panel" id="panelSettings" role="tabpanel">
+      <div class="scroll">
+        <div class="subhead">Appearance</div>
+        <div class="setlist">
+          <div class="setrow">
+            <div class="lbl"><b>Theme</b><span>Palette for the whole popup</span></div>
+            <select id="themeSelect" aria-label="Theme">
+              <option value="black">Midnight</option>
+              <option value="dim">Graphite</option>
+              <option value="light">Daylight</option>
+              <option value="terminal">Terminal</option>
+            </select>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Density</b><span>Row height and text size</span></div>
+            <select id="densitySelect" aria-label="Density">
+              <option value="comfortable">Comfortable</option>
+              <option value="compact">Compact</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="subhead">Behaviour</div>
+        <div class="setlist">
+          <div class="setrow">
+            <div class="lbl"><b>Check every</b><span>How often feeds are polled</span></div>
+            <select id="intervalSelect" aria-label="Check interval">
+              <option value="1">1 minute</option>
+              <option value="5">5 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="60">1 hour</option>
+            </select>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Open links</b><span>Focus the new tab or keep reading</span></div>
+            <select id="openModeSelect" aria-label="Open links">
+              <option value="tab">New tab</option>
+              <option value="background">Background tab</option>
+            </select>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Confirm “Dismiss all”</b><span>Ask before clearing the inbox</span></div>
+            <label class="switch"><input type="checkbox" id="tglConfirm" aria-label="Confirm dismiss all"><span class="track"></span><span class="knob"></span></label>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Feed label on items</b><span>Show the source under each title</span></div>
+            <label class="switch"><input type="checkbox" id="tglFeedLabel" aria-label="Show feed label"><span class="track"></span><span class="knob"></span></label>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Relative time</b><span>“5m ago” instead of a timestamp</span></div>
+            <label class="switch"><input type="checkbox" id="tglRelative" aria-label="Relative time"><span class="track"></span><span class="knob"></span></label>
+          </div>
+        </div>
+
+        <div class="subhead">Library</div>
+        <div class="stats">
+          <div class="stat"><b id="statFeeds">0</b><span>Feeds</span></div>
+          <div class="stat"><b id="statUnread">0</b><span>New</span></div>
+          <div class="stat"><b id="statSeen">0</b><span>Seen</span></div>
+          <div class="stat"><b id="statStorage">0</b><span>KB</span></div>
+        </div>
+
+        <div class="subhead">Data</div>
+        <div class="datarow">
+          <button class="btn" id="btnCheck2">Check now</button>
+          <button class="btn" id="btnExport2">Export backup</button>
+          <button class="btn" id="btnImport2">Import backup</button>
+          <button class="btn danger" id="btnReset">Reset everything</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="status">
+    <span class="dot" id="statusDot"></span>
+    <span id="statusText">Loading…</span>
+    <span class="right" id="nextCheck"></span>
+  </footer>
+
+  <div class="drawer" id="drawer" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <h3 id="drawerTitle"></h3>
+      <div class="meta" id="drawerMeta"></div>
+      <p id="drawerSummary"></p>
+      <div class="row">
+        <button class="btn primary" id="btnDrawerOpen">Open &amp; clear</button>
+        <button class="btn" id="btnDrawerCopy">Copy link</button>
+        <button class="btn" id="btnDrawerDismiss">Dismiss</button>
+        <button class="btn ghost" id="btnDrawerClose">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="confirmLayer" hidden>
+    <div class="card" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmBody"></p>
+      <div class="row">
+        <button class="btn ghost" id="btnConfirmCancel">Cancel</button>
+        <button class="btn primary" id="btnConfirmOk">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden>
+    <span id="toastText"></span>
+    <button class="btn tiny" id="btnUndo">Undo</button>
+    <div class="bar"></div>
+  </div>
+
+  <pre id="fatalError" hidden></pre>
+  <script src="popup.js"></script>
+</body>
+</html>
