@@ -9,6 +9,7 @@ const DEFAULTS = {
   checkIntervalMinutes: 5,
   density: "comfortable",
   openMode: "tab",
+  timeSource: "discovered",
   confirmDismiss: true,
   showFeedLabel: true,
   relativeTime: true,
@@ -80,22 +81,44 @@ function feedName(url) {
   return (feed && feed.name) || hostOf(url);
 }
 
+/* Age never rounds up: 43h is 1d, not 2d. */
 function relTime(ts) {
   if (!ts) return "unknown time";
   const diff = Date.now() - ts;
+  if (diff < -60000) return "scheduled";
   if (diff < 45000) return "just now";
-  const mins = Math.round(diff / 60000);
+  const mins = Math.floor(diff / 60000);
   if (mins < 60) return mins + "m ago";
-  const hours = Math.round(mins / 60);
+  const hours = Math.floor(mins / 60);
   if (hours < 24) return hours + "h ago";
-  const days = Math.round(hours / 24);
+  const days = Math.floor(hours / 24);
   if (days < 30) return days + "d ago";
-  return new Date(ts).toLocaleDateString();
+  const months = Math.floor(days / 30);
+  if (months < 12) return months + "mo ago";
+  return Math.floor(days / 365) + "y ago";
+}
+
+function itemTime(item) {
+  if (SETTINGS.timeSource === "feed") return item.publishedAt || item.addedAt;
+  return item.addedAt || item.publishedAt;
 }
 
 function timeLabel(ts) {
   if (!ts) return "unknown time";
   return SETTINGS.relativeTime ? relTime(ts) : new Date(ts).toLocaleString();
+}
+
+function absolute(ts) {
+  return ts ? new Date(ts).toLocaleString() : "not supplied";
+}
+
+function timeTooltip(item) {
+  const showing = SETTINGS.timeSource === "feed" ? "feed date" : "received time";
+  return (
+    "Received by RSSuperx: " + absolute(item.addedAt) +
+    "\nFeed pubDate: " + absolute(item.publishedAt) +
+    "\nShowing: " + showing
+  );
 }
 
 function unreadItems() {
@@ -113,6 +136,7 @@ function applySettings() {
   $("intervalSelect").value = String(
     INTERVALS.includes(Number(SETTINGS.checkIntervalMinutes)) ? Number(SETTINGS.checkIntervalMinutes) : 5
   );
+  $("timeSourceSelect").value = SETTINGS.timeSource === "feed" ? "feed" : "discovered";
   $("openModeSelect").value = SETTINGS.openMode === "background" ? "background" : "tab";
   $("tglConfirm").checked = SETTINGS.confirmDismiss !== false;
   $("tglFeedLabel").checked = SETTINGS.showFeedLabel !== false;
@@ -219,13 +243,13 @@ function renderInbox() {
 
   const sort = $("sortSelect").value;
   items = items.slice().sort((a, b) => {
-    if (sort === "oldest") return a.addedAt - b.addedAt;
+    if (sort === "oldest") return itemTime(a) - itemTime(b);
     if (sort === "title") return (a.title || "").localeCompare(b.title || "");
     if (sort === "feed") {
       const byFeed = feedName(a.feedUrl).localeCompare(feedName(b.feedUrl));
-      return byFeed !== 0 ? byFeed : b.addedAt - a.addedAt;
+      return byFeed !== 0 ? byFeed : itemTime(b) - itemTime(a);
     }
-    return b.addedAt - a.addedAt;
+    return itemTime(b) - itemTime(a);
   });
 
   list.textContent = "";
@@ -250,9 +274,13 @@ function renderInbox() {
     row.style.animationDelay = Math.min(index * 14, 180) + "ms";
 
     const title = el("a", { class: "title", href: "#", "data-act": "open", text: item.title || "Untitled item" });
-    const meta = el("div", { class: "meta" });
+
+    const meta = el("div", { class: "meta", title: timeTooltip(item) });
     if (SETTINGS.showFeedLabel) meta.append(el("b", { text: feedName(item.feedUrl) }), "·");
-    meta.append(timeLabel(item.publishedAt || item.addedAt));
+    meta.append(timeLabel(itemTime(item)));
+    if (SETTINGS.timeSource === "feed" && item.addedAt) {
+      meta.append(el("em", { text: "· got " + relTime(item.addedAt) }));
+    }
 
     const acts = el(
       "div",
@@ -444,8 +472,15 @@ async function snapshot() {
 function openDrawer(item) {
   drawerItem = item;
   $("drawerTitle").textContent = item.title || "Untitled item";
-  $("drawerMeta").textContent =
-    feedName(item.feedUrl) + " · " + timeLabel(item.publishedAt || item.addedAt) + " · " + hostOf(item.link || item.feedUrl);
+  $("drawerMeta").textContent = feedName(item.feedUrl) + " · " + hostOf(item.link || item.feedUrl);
+
+  const dates = $("drawerDates");
+  dates.textContent = "";
+  dates.append(
+    el("div", {}, el("span", { text: "Received by RSSuperx" }), el("b", { text: absolute(item.addedAt) })),
+    el("div", {}, el("span", { text: "Feed pubDate" }), el("b", { text: absolute(item.publishedAt) }))
+  );
+
   $("drawerSummary").textContent = item.summary || "This feed did not include a summary. Open the item to read it in full.";
   $("drawer").hidden = false;
   $("btnDrawerOpen").focus();
@@ -694,6 +729,7 @@ function bind() {
   $("themeSelect").addEventListener("change", (e) => pushSettings({ theme: e.target.value }));
   $("densitySelect").addEventListener("change", (e) => pushSettings({ density: e.target.value }));
   $("intervalSelect").addEventListener("change", (e) => pushSettings({ checkIntervalMinutes: Number(e.target.value) }));
+  $("timeSourceSelect").addEventListener("change", (e) => pushSettings({ timeSource: e.target.value }));
   $("openModeSelect").addEventListener("change", (e) => pushSettings({ openMode: e.target.value }));
   $("tglConfirm").addEventListener("change", (e) => pushSettings({ confirmDismiss: e.target.checked }));
   $("tglFeedLabel").addEventListener("change", (e) => pushSettings({ showFeedLabel: e.target.checked }));
