@@ -78,7 +78,6 @@
 
   header, nav, main, footer, .drawer, .modal, .toast { position: relative; z-index: 2; }
 
-  /* ---- header ---- */
   .top {
     display: flex; align-items: center; gap: 10px;
     padding: 11px 12px 10px; border-bottom: 1px solid var(--line);
@@ -106,7 +105,6 @@
   .iconbtn.spin svg { animation: spin .8s linear infinite; }
   .iconbtn[disabled] { opacity: .5; cursor: default; transform: none; }
 
-  /* ---- tabs ---- */
   .tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 60%, transparent); }
   .tab {
     appearance: none; border: 0; background: none; cursor: pointer;
@@ -122,7 +120,6 @@
   .tab i { font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line-soft); color: var(--muted); }
   .tab[aria-selected="true"] i { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 45%, var(--line)); }
 
-  /* ---- stage ---- */
   .stage { flex: 1; min-height: 0; position: relative; }
   .panel { display: none; flex-direction: column; height: 100%; }
   .panel.is-active { display: flex; animation: rise .22s ease both; }
@@ -167,7 +164,6 @@
 
   :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
-  /* ---- lists ---- */
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--row-gap); }
 
   .item {
@@ -181,8 +177,9 @@
   .item:hover { border-color: color-mix(in srgb, var(--signal) 42%, var(--line)); }
   .item a.title { color: var(--text); text-decoration: none; font-weight: 600; font-size: var(--list-font); display: block; padding-left: 6px; }
   .item a.title:hover { color: var(--signal); text-decoration: underline; text-underline-offset: 2px; }
-  .item .meta { grid-column: 1; padding-left: 6px; font-size: 10.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .item .meta { grid-column: 1; padding-left: 6px; font-size: 10.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; cursor: help; }
   .item .meta b { font-weight: 600; color: color-mix(in srgb, var(--cyan) 78%, var(--text)); }
+  .item .meta em { font-style: normal; opacity: .7; }
   .item .acts { grid-row: 1 / span 2; display: flex; gap: 4px; align-self: center; }
   .mini {
     width: 24px; height: 24px; display: grid; place-items: center; cursor: pointer;
@@ -213,8 +210,6 @@
   .empty h4 { margin: 0 0 5px; font-size: 13px; color: var(--text); }
   .empty p { margin: 0 0 12px; font-size: 11.5px; line-height: 1.5; }
 
-  .field { display: flex; flex-direction: column; gap: 5px; }
-  .field label { font-size: 10px; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); }
   .addgrid { display: grid; grid-template-columns: 1fr 1.5fr auto; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--line-soft); }
   .err { grid-column: 1 / -1; color: var(--crimson); font-size: 11px; min-height: 0; }
 
@@ -243,7 +238,6 @@
   .stat span { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .datarow { display: flex; gap: 6px; flex-wrap: wrap; }
 
-  /* ---- footer ---- */
   .status {
     display: flex; align-items: center; gap: 8px; padding: 7px 12px;
     border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted);
@@ -252,7 +246,6 @@
   .status .dot { width: 7px; height: 7px; }
   .status .right { margin-left: auto; font-variant-numeric: tabular-nums; }
 
-  /* ---- overlays ---- */
   .modal, .drawer { position: absolute; inset: 0; z-index: 40; }
   .modal { display: grid; place-items: center; background: var(--scrim); backdrop-filter: blur(3px); animation: fade .16s ease both; }
   .card {
@@ -270,9 +263,13 @@
     border-image: var(--grad-brand) 1; box-shadow: var(--shadow); animation: slideup .24s cubic-bezier(.2,.9,.3,1) both;
   }
   .sheet h3 { margin: 0 0 6px; font-size: 14px; line-height: 1.35; }
-  .sheet .meta { font-size: 10.5px; color: var(--muted); margin-bottom: 10px; }
+  .sheet .meta { font-size: 10.5px; color: var(--muted); margin-bottom: 10px; line-height: 1.6; }
   .sheet p { margin: 0 0 14px; font-size: 12px; line-height: 1.6; color: color-mix(in srgb, var(--text) 86%, var(--muted)); }
   .sheet .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .sheet .dates { display: grid; gap: 3px; margin: 0 0 12px; padding: 9px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-soft); font-size: 10.5px; }
+  .sheet .dates div { display: flex; gap: 8px; justify-content: space-between; }
+  .sheet .dates span { color: var(--muted); }
+  .sheet .dates b { font-weight: 600; font-variant-numeric: tabular-nums; }
 
   .toast {
     position: absolute; left: 12px; right: 12px; bottom: 40px; z-index: 50;
@@ -404,6 +401,13 @@
             </select>
           </div>
           <div class="setrow">
+            <div class="lbl"><b>Item timestamp</b><span>Received = when RSSuperx first saw it</span></div>
+            <select id="timeSourceSelect" aria-label="Item timestamp source">
+              <option value="discovered">Received</option>
+              <option value="feed">Feed date</option>
+            </select>
+          </div>
+          <div class="setrow">
             <div class="lbl"><b>Open links</b><span>Focus the new tab or keep reading</span></div>
             <select id="openModeSelect" aria-label="Open links">
               <option value="tab">New tab</option>
@@ -453,6 +457,7 @@
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
       <h3 id="drawerTitle"></h3>
       <div class="meta" id="drawerMeta"></div>
+      <div class="dates" id="drawerDates"></div>
       <p id="drawerSummary"></p>
       <div class="row">
         <button class="btn primary" id="btnDrawerOpen">Open &amp; clear</button>
