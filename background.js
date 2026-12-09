@@ -1,5 +1,4 @@
-/* RSSuperx — background service worker
-   Toolbar icon is generated at runtime (OffscreenCanvas), so no binary assets are required. */
+/* RSSuperx — background service worker */
 
 const ALARM_NAME = "rss-check";
 
@@ -11,13 +10,14 @@ const MAX_FETCH_ITEMS = 60;
 const MAX_SEEN = 600;
 const FETCH_TIMEOUT = 15000;
 const CONCURRENCY = 3;
-const PERSIST_THROTTLE = 5 * 60 * 1000;
 
 const DEFAULT_SETTINGS = {
   theme: "black",
   checkIntervalMinutes: DEFAULT_INTERVAL,
   density: "comfortable",
   openMode: "tab",
+  timeSource: "discovered",
+  renotifyOnUpdate: true,
   confirmDismiss: true,
   showFeedLabel: true,
   relativeTime: true,
@@ -30,17 +30,31 @@ const ALLOWED_THEMES = ["black", "dim", "light", "terminal"];
 let checking = false;
 const iconCache = new Map();
 
+/* All state writes go through one queue so a check can never clobber a click. */
+let lock = Promise.resolve();
+
+function serialize(task) {
+  const run = lock.then(task, task);
+  lock = run.then(() => {}, () => {});
+  return run;
+}
+
+async function mutate(fn) {
+  return serialize(async () => {
+    const state = await getState();
+    const dirty = await fn(state);
+    if (dirty !== false) await saveState(state);
+    return state;
+  });
+}
+
 /* ---------------------------------------------------------------- lifecycle */
 
 void updateAction();
 
 chrome.runtime.onInstalled.addListener(async () => {
   await migrateSeenIfNeeded();
-  const state = await getState();
-  if (!state.initialized) {
-    state.initialized = true;
-    await saveState(state);
-  }
+  await mutate((state) => { state.initialized = true; });
   await syncAlarm();
   await updateAction();
 });
@@ -67,10 +81,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     DISMISS_ITEM: () => markRead(message.id),
     CLEAR_ITEMS: () => clearItems(),
     CHECK_NOW: () => checkFeeds(),
-    UPDATE_BADGE: async () => {
-      await updateAction();
-      return { ok: true };
-    },
+    UPDATE_BADGE: async () => { await updateAction(); return { ok: true }; },
     SET_SETTINGS: () => setSettings(message.patch),
     SET_CHECK_INTERVAL: () => setSettings({ checkIntervalMinutes: message.minutes }),
     RESTORE_STATE: () => restoreState(message.state),
@@ -98,9 +109,7 @@ function plainObject(value) {
 }
 
 function normalizeFeed(feed) {
-  if (typeof feed === "string" && feed) {
-    return { url: feed, name: "", addedAt: 0 };
-  }
+  if (typeof feed === "string" && feed) return { url: feed, name: "", addedAt: 0 };
   if (feed && typeof feed.url === "string" && feed.url) {
     return {
       url: feed.url,
@@ -120,15 +129,14 @@ async function getState() {
     feeds: Array.isArray(s.feeds) ? s.feeds.map(normalizeFeed).filter(Boolean) : [],
     items: Array.isArray(s.items) ? s.items.filter((i) => i && i.id && i.feedUrl) : [],
     seen: plainObject(s.seen),
+    rev: plainObject(s.rev),
     status: plainObject(s.status),
     meta: plainObject(s.meta),
-    lastCheckAt: Number(s.lastCheckAt) || 0,
-    lastPersistAt: Number(s.lastPersistAt) || 0
+    lastCheckAt: Number(s.lastCheckAt) || 0
   };
 }
 
 async function saveState(state) {
-  state.lastPersistAt = Date.now();
   await chrome.storage.local.set({ state });
 }
 
@@ -147,8 +155,10 @@ function sanitizeSettings(raw) {
 
   if (!["comfortable", "compact"].includes(s.density)) s.density = "comfortable";
   if (!["tab", "background"].includes(s.openMode)) s.openMode = "tab";
+  if (!["discovered", "feed"].includes(s.timeSource)) s.timeSource = "discovered";
   if (!["newest", "oldest", "feed", "title"].includes(s.sort)) s.sort = "newest";
 
+  s.renotifyOnUpdate = s.renotifyOnUpdate !== false;
   s.confirmDismiss = s.confirmDismiss !== false;
   s.showFeedLabel = s.showFeedLabel !== false;
   s.relativeTime = s.relativeTime !== false;
@@ -161,12 +171,8 @@ function sanitizeSettings(raw) {
 async function setSettings(patch) {
   const current = await getSettings();
   const next = sanitizeSettings(Object.assign({}, current, plainObject(patch)));
-
   await chrome.storage.local.set({ settings: next });
-
-  if (next.checkIntervalMinutes !== current.checkIntervalMinutes) {
-    await syncAlarm();
-  }
+  if (next.checkIntervalMinutes !== current.checkIntervalMinutes) await syncAlarm();
   return { ok: true, settings: next };
 }
 
@@ -183,39 +189,49 @@ async function syncAlarm() {
 async function migrateSeenIfNeeded() {
   const { state } = await chrome.storage.local.get("state");
   const existing = plainObject(state);
+  if (existing.seen && typeof existing.seen === "object" && !Array.isArray(existing.seen)) return;
 
-  if (existing.seen && typeof existing.seen === "object" && !Array.isArray(existing.seen)) {
-    return;
-  }
+  await mutate((next) => {
+    next.seen = {};
+    next.rev = {};
+    next.meta = {};
+    next.status = {};
+    next.items = [];
+    next.initialized = true;
+    return true;
+  });
 
-  const next = await getState();
-  next.seen = {};
-  next.meta = {};
-  next.status = {};
-
-  for (const feed of next.feeds) {
+  const feeds = (await getState()).feeds;
+  for (const feed of feeds) {
+    let result;
     try {
-      const xml = await fetchText(feed.url);
-      if (!looksLikeFeed(xml)) {
-        next.seen[feed.url] = [];
-        setStatus(next, feed.url, false, "Not an RSS/Atom feed");
-        continue;
-      }
-      const ids = parseItems(xml)
-        .slice(0, MAX_FETCH_ITEMS)
-        .map(identity)
-        .filter(Boolean);
-      next.seen[feed.url] = ids.slice(0, MAX_SEEN).reverse();
-      setStatus(next, feed.url, true, "OK");
+      result = await fetchFeed(feed.url, {});
     } catch (error) {
-      next.seen[feed.url] = [];
-      setStatus(next, feed.url, false, describeError(error));
+      result = { ok: false, message: "Could not fetch feed" };
     }
+    await mutate((state) => {
+      if (!result.ok || !looksLikeFeed(result.text)) {
+        state.seen[feed.url] = [];
+        state.rev[feed.url] = {};
+        setStatus(state, feed.url, false, result.message || "Not an RSS/Atom feed");
+        return true;
+      }
+      const items = parseItems(result.text).slice(0, MAX_FETCH_ITEMS);
+      seedSeen(state, feed.url, items);
+      setStatus(state, feed.url, true, "OK");
+      return true;
+    });
   }
+}
 
-  next.items = [];
-  next.initialized = true;
-  await saveState(next);
+function seedSeen(state, url, items) {
+  const ids = items.map(identity).filter(Boolean);
+  state.seen[url] = ids.slice(0, MAX_SEEN).reverse();
+  state.rev[url] = {};
+  for (const item of items) {
+    const id = identity(item);
+    if (id) state.rev[url][id] = revision(item);
+  }
 }
 
 /* -------------------------------------------------------------- feed actions */
@@ -226,148 +242,132 @@ async function addFeed(inputUrl, inputName) {
 
   if (!url) return { ok: false, error: "Enter a valid http or https feed URL." };
 
-  const state = await getState();
-  const existing = state.feeds.find((f) => f.url === url);
+  const existingState = await getState();
+  const existing = existingState.feeds.find((f) => f.url === url);
 
   if (existing) {
     if (requested && existing.name !== requested) {
-      existing.name = requested;
-      await saveState(state);
-      return { ok: true, name: existing.name, renamed: true };
+      await mutate((state) => {
+        const feed = state.feeds.find((f) => f.url === url);
+        if (feed) feed.name = requested;
+      });
+      return { ok: true, name: requested, renamed: true };
     }
     return { ok: false, error: "You already subscribe to this feed." };
   }
 
-  let response;
-  try {
-    response = await fetchRaw(url);
-  } catch (error) {
-    return { ok: false, error: describeError(error) + " — check the URL or the site's availability." };
+  const result = await fetchFeed(url, {});
+
+  if (!result.ok) {
+    return { ok: false, error: (result.message || "Could not fetch feed") + " — check the URL or the site's availability." };
   }
-
-  if (!response.ok) {
-    return { ok: false, error: `Feed returned HTTP ${response.status}.` };
-  }
-
-  const xml = await response.text();
-
-  if (!looksLikeFeed(xml)) {
+  if (!looksLikeFeed(result.text)) {
     return { ok: false, error: "That URL is a web page, not an RSS/Atom feed." };
   }
 
-  const items = parseItems(xml).slice(0, MAX_FETCH_ITEMS);
-  const ids = items.map(identity).filter(Boolean);
-  const name = requested || parseFeedTitle(xml) || hostnameFromUrl(url) || url;
+  const items = parseItems(result.text).slice(0, MAX_FETCH_ITEMS);
+  const name = requested || parseFeedTitle(result.text) || hostnameFromUrl(url) || url;
 
-  state.feeds.push({ url, name, addedAt: Date.now() });
-  state.seen[url] = ids.slice(0, MAX_SEEN).reverse();
-  state.meta[url] = {
-    etag: response.headers.get("etag") || "",
-    lastModified: response.headers.get("last-modified") || ""
-  };
-  setStatus(state, url, true, "OK");
+  await mutate((state) => {
+    state.feeds.push({ url, name, addedAt: Date.now() });
+    seedSeen(state, url, items);
+    state.meta[url] = { etag: result.etag || "", lastModified: result.lastModified || "" };
+    setStatus(state, url, true, "OK");
+  });
 
-  await saveState(state);
   await updateAction();
-
   return { ok: true, name };
 }
 
 async function removeFeed(inputUrl) {
   const url = normalizeUrl(inputUrl);
-  const state = await getState();
-
-  state.feeds = state.feeds.filter((f) => f.url !== url && f.url !== inputUrl);
-  state.items = state.items.filter((i) => i.feedUrl !== url && i.feedUrl !== inputUrl);
-
-  delete state.seen[url];
-  delete state.status[url];
-  delete state.meta[url];
-  if (inputUrl && inputUrl !== url) {
-    delete state.seen[inputUrl];
-    delete state.status[inputUrl];
-    delete state.meta[inputUrl];
-  }
-
-  await saveState(state);
+  await mutate((state) => {
+    state.feeds = state.feeds.filter((f) => f.url !== url && f.url !== inputUrl);
+    state.items = state.items.filter((i) => i.feedUrl !== url && i.feedUrl !== inputUrl);
+    for (const key of [url, inputUrl]) {
+      if (!key) continue;
+      delete state.seen[key];
+      delete state.rev[key];
+      delete state.status[key];
+      delete state.meta[key];
+    }
+  });
   await updateAction();
   return { ok: true };
 }
 
 async function renameFeed(inputUrl, inputName) {
   const url = normalizeUrl(inputUrl);
-  const state = await getState();
-  const feed = state.feeds.find((f) => f.url === url || f.url === inputUrl);
+  const name = cleanName(inputName);
+  let found = false;
 
-  if (!feed) return { ok: false, error: "Feed not found." };
+  await mutate((state) => {
+    const feed = state.feeds.find((f) => f.url === url || f.url === inputUrl);
+    if (!feed) return false;
+    feed.name = name;
+    found = true;
+  });
 
-  feed.name = cleanName(inputName);
-  await saveState(state);
-  return { ok: true, name: feed.name };
+  return found ? { ok: true, name } : { ok: false, error: "Feed not found." };
 }
 
 async function markRead(id) {
-  const state = await getState();
-  const item = state.items.find((i) => i.id === id);
-  if (item && !item.read) {
+  await mutate((state) => {
+    const item = state.items.find((i) => i.id === id);
+    if (!item || item.read) return false;
     item.read = true;
-    await saveState(state);
-  }
+  });
   await updateAction();
   return { ok: true };
 }
 
 async function markAllRead() {
-  const state = await getState();
-  let changed = false;
-  for (const item of state.items) {
-    if (!item.read) {
-      item.read = true;
-      changed = true;
+  await mutate((state) => {
+    let changed = false;
+    for (const item of state.items) {
+      if (!item.read) { item.read = true; changed = true; }
     }
-  }
-  if (changed) await saveState(state);
+    return changed;
+  });
   await updateAction();
   return { ok: true };
 }
 
 async function clearItems() {
-  const state = await getState();
-  state.items = [];
-  await saveState(state);
+  await mutate((state) => { state.items = []; });
   await updateAction();
   return { ok: true };
 }
 
 async function restoreState(snapshot) {
-  if (!snapshot || typeof snapshot !== "object") {
-    return { ok: false, error: "Nothing to restore." };
-  }
-  const state = {
-    initialized: true,
-    feeds: Array.isArray(snapshot.feeds) ? snapshot.feeds.map(normalizeFeed).filter(Boolean) : [],
-    items: Array.isArray(snapshot.items) ? snapshot.items.filter((i) => i && i.id) : [],
-    seen: plainObject(snapshot.seen),
-    status: plainObject(snapshot.status),
-    meta: plainObject(snapshot.meta),
-    lastCheckAt: Number(snapshot.lastCheckAt) || 0,
-    lastPersistAt: 0
-  };
-  await saveState(state);
+  if (!snapshot || typeof snapshot !== "object") return { ok: false, error: "Nothing to restore." };
+
+  await mutate((state) => {
+    state.initialized = true;
+    state.feeds = Array.isArray(snapshot.feeds) ? snapshot.feeds.map(normalizeFeed).filter(Boolean) : [];
+    state.items = Array.isArray(snapshot.items) ? snapshot.items.filter((i) => i && i.id) : [];
+    state.seen = plainObject(snapshot.seen);
+    state.rev = plainObject(snapshot.rev);
+    state.status = plainObject(snapshot.status);
+    state.meta = plainObject(snapshot.meta);
+    state.lastCheckAt = Number(snapshot.lastCheckAt) || 0;
+    state.items = trimItems(state.items);
+  });
+
   await updateAction();
   return { ok: true };
 }
 
 async function resetAll() {
-  await saveState({
-    initialized: true,
-    feeds: [],
-    items: [],
-    seen: {},
-    status: {},
-    meta: {},
-    lastCheckAt: 0,
-    lastPersistAt: 0
+  await mutate((state) => {
+    state.initialized = true;
+    state.feeds = [];
+    state.items = [];
+    state.seen = {};
+    state.rev = {};
+    state.status = {};
+    state.meta = {};
+    state.lastCheckAt = 0;
   });
   await updateAction();
   return { ok: true };
@@ -375,154 +375,181 @@ async function resetAll() {
 
 /* ------------------------------------------------------------- check engine */
 
-async function fetchRaw(url, headers) {
+/* Timeout covers the body read too, not just the headers. */
+async function fetchFeed(url, meta) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
+  const clean = plainObject(meta);
+
   try {
-    return await fetch(url, {
-      cache: "no-store",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: Object.assign(
-        { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" },
-        headers || {}
-      )
-    });
+    const headers = { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" };
+    if (clean.etag) headers["If-None-Match"] = clean.etag;
+    if (clean.lastModified) headers["If-Modified-Since"] = clean.lastModified;
+
+    const response = await fetch(url, { cache: "no-store", redirect: "follow", signal: controller.signal, headers });
+
+    if (response.status === 304) {
+      return { url, ok: true, status: 304, text: "", etag: "", lastModified: "" };
+    }
+    if (!response.ok) {
+      return { url, ok: false, status: response.status, message: `HTTP ${response.status}` };
+    }
+
+    const text = await response.text();
+    return {
+      url, ok: true, status: response.status, text,
+      etag: response.headers.get("etag") || "",
+      lastModified: response.headers.get("last-modified") || ""
+    };
+  } catch (error) {
+    return {
+      url, ok: false, status: 0,
+      message: error && error.name === "AbortError" ? "Timed out" : "Could not fetch feed"
+    };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchText(url) {
-  const response = await fetchRaw(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.text();
-}
-
 async function checkFeeds() {
-  if (checking) return { ok: true, skipped: true, added: 0, checked: 0, errors: 0 };
+  if (checking) return { ok: true, skipped: true, added: 0, updated: 0, checked: 0, errors: 0 };
   checking = true;
 
   try {
-    const state = await getState();
-    const feeds = state.feeds.slice();
+    const snapshot = await getState();
+    const feeds = snapshot.feeds.slice();
 
     if (!feeds.length) {
-      state.lastCheckAt = Date.now();
-      await saveState(state);
+      await mutate((state) => { state.lastCheckAt = Date.now(); });
       await updateAction();
-      return { ok: true, added: 0, checked: 0, errors: 0 };
+      return { ok: true, added: 0, updated: 0, checked: 0, errors: 0 };
     }
 
-    let added = 0;
-    let errors = 0;
-    let dirty = false;
+    const settings = await getSettings();
+    const queue = feeds.map((f) => ({ url: f.url, meta: snapshot.meta[f.url] }));
+    const results = [];
 
-    const queue = feeds.slice();
     const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
       while (queue.length) {
-        const feed = queue.shift();
-        const result = await checkOne(state, feed);
-        added += result.added;
-        if (result.error) errors += 1;
-        if (result.dirty) dirty = true;
+        const job = queue.shift();
+        results.push(await fetchFeed(job.url, job.meta));
       }
     });
-
     await Promise.all(workers);
 
-    state.items = trimItems(state.items);
-    state.lastCheckAt = Date.now();
+    let added = 0;
+    let updated = 0;
+    let errors = 0;
 
-    if (dirty || Date.now() - state.lastPersistAt > PERSIST_THROTTLE) {
-      await saveState(state);
-    }
+    await mutate((state) => {
+      for (const result of results) {
+        const url = result.url;
+
+        if (result.status === 304) { setStatus(state, url, true, "OK"); continue; }
+
+        if (!result.ok) {
+          setStatus(state, url, false, result.message || "Could not fetch feed");
+          errors += 1;
+          continue;
+        }
+        if (!looksLikeFeed(result.text)) {
+          setStatus(state, url, false, "Not an RSS/Atom feed");
+          errors += 1;
+          continue;
+        }
+
+        const parsed = parseItems(result.text).slice(0, MAX_FETCH_ITEMS);
+        const outcome = applyItems(state, url, parsed, settings.renotifyOnUpdate);
+        added += outcome.added;
+        updated += outcome.updated;
+
+        const previous = plainObject(state.meta[url]);
+        state.meta[url] = {
+          etag: result.etag || previous.etag || "",
+          lastModified: result.lastModified || previous.lastModified || ""
+        };
+        setStatus(state, url, true, "OK");
+      }
+
+      state.items = trimItems(state.items);
+      state.lastCheckAt = Date.now();
+    });
 
     await updateAction();
-    return { ok: true, added, checked: feeds.length, errors };
+    return { ok: true, added, updated, checked: feeds.length, errors };
   } catch (error) {
     console.error("RSSuperx check failed:", error);
-    return { ok: false, error: describeError(error) };
+    return { ok: false, error: (error && error.message) || String(error) };
   } finally {
     checking = false;
   }
 }
 
-async function checkOne(state, feed) {
-  const url = feed.url;
-  const meta = plainObject(state.meta[url]);
-  const headers = {};
-  if (meta.etag) headers["If-None-Match"] = meta.etag;
-  if (meta.lastModified) headers["If-Modified-Since"] = meta.lastModified;
+function applyItems(state, url, parsed, renotify) {
+  if (!Array.isArray(state.seen[url])) state.seen[url] = [];
+  if (!state.rev[url] || typeof state.rev[url] !== "object") state.rev[url] = {};
 
-  try {
-    const response = await fetchRaw(url, headers);
+  const seen = new Set(state.seen[url]);
+  const rev = state.rev[url];
+  let added = 0;
+  let updated = 0;
+  let seenChanged = false;
 
-    if (response.status === 304) {
-      const changed = setStatus(state, url, true, "OK");
-      return { added: 0, error: false, dirty: changed };
+  for (const item of parsed) {
+    const id = identity(item);
+    if (!id) continue;
+
+    const hash = revision(item);
+    const legacy = item.link || item.guid || item.title;
+    const known = seen.has(id) || (legacy && seen.has(legacy));
+    const baseId = `${url}#${id}`;
+    const previous = rev[id];
+
+    if (!seen.has(id)) { seen.add(id); seenChanged = true; }
+
+    if (!known) {
+      rev[id] = hash;
+      if (pushItem(state, baseId, baseId, url, item, "new")) added += 1;
+      continue;
     }
 
-    if (!response.ok) {
-      setStatus(state, url, false, `HTTP ${response.status}`);
-      return { added: 0, error: true, dirty: true };
-    }
+    /* Already seen but never fingerprinted: adopt silently, no alert storm. */
+    if (previous === undefined) { rev[id] = hash; continue; }
+    if (previous === hash) continue;
 
-    const xml = await response.text();
+    rev[id] = hash;
+    if (!renotify) continue;
 
-    if (!looksLikeFeed(xml)) {
-      setStatus(state, url, false, "Not an RSS/Atom feed");
-      return { added: 0, error: true, dirty: true };
-    }
-
-    const parsed = parseItems(xml).slice(0, MAX_FETCH_ITEMS);
-    const seenList = Array.isArray(state.seen[url]) ? state.seen[url] : [];
-    const seen = new Set(seenList);
-    const fresh = [];
-    let added = 0;
-
-    for (const item of parsed) {
-      const id = identity(item);
-      if (!id) continue;
-
-      const legacy = item.link || item.guid || item.title;
-      const known = seen.has(id) || (legacy && seen.has(legacy));
-
-      if (!seen.has(id)) {
-        seen.add(id);
-        fresh.push(id);
-      }
-      if (known) continue;
-
-      const fullId = `${url}#${id}`;
-      if (state.items.some((i) => i.id === fullId)) continue;
-
-      state.items.unshift({
-        id: fullId,
-        title: cleanText(item.title).slice(0, 220) || "Untitled item",
-        link: item.link || url,
-        feedUrl: url,
-        summary: cleanText(item.summary).slice(0, 320),
-        publishedAt: item.publishedAt || 0,
-        addedAt: Date.now(),
-        read: false
-      });
-      added += 1;
-    }
-
-    if (fresh.length) state.seen[url] = Array.from(seen).slice(-MAX_SEEN);
-
-    state.meta[url] = {
-      etag: response.headers.get("etag") || meta.etag || "",
-      lastModified: response.headers.get("last-modified") || meta.lastModified || ""
-    };
-
-    const statusChanged = setStatus(state, url, true, "OK");
-    return { added, error: false, dirty: added > 0 || fresh.length > 0 || statusChanged };
-  } catch (error) {
-    setStatus(state, url, false, describeError(error));
-    return { added: 0, error: true, dirty: true };
+    state.items = state.items.filter((i) => !((i.baseId || i.id) === baseId && !i.read));
+    if (pushItem(state, `${baseId}@${hash}`, baseId, url, item, "update")) updated += 1;
   }
+
+  if (seenChanged) state.seen[url] = Array.from(seen).slice(-MAX_SEEN);
+
+  const keep = new Set(Array.from(seen).slice(-MAX_SEEN));
+  for (const key of Object.keys(rev)) {
+    if (!keep.has(key)) delete rev[key];
+  }
+
+  return { added, updated };
+}
+
+function pushItem(state, fullId, baseId, url, item, kind) {
+  if (state.items.some((i) => i.id === fullId)) return false;
+
+  state.items.unshift({
+    id: fullId,
+    baseId,
+    kind,
+    title: cleanText(item.title).slice(0, 220) || "Untitled item",
+    link: item.link || url,
+    feedUrl: url,
+    summary: cleanText(item.summary).slice(0, 320),
+    publishedAt: item.publishedAt || 0,
+    addedAt: Date.now(),
+    read: false
+  });
+  return true;
 }
 
 function trimItems(items) {
@@ -545,13 +572,6 @@ function setStatus(state, url, ok, message) {
   return changed;
 }
 
-function describeError(error) {
-  if (error && error.name === "AbortError") return "Timed out";
-  const text = (error && error.message) || "";
-  if (/HTTP \d+/.test(text)) return text;
-  return "Could not fetch feed";
-}
-
 /* ------------------------------------------------------------ badge + icon */
 
 async function updateAction() {
@@ -569,25 +589,19 @@ async function updateAction() {
     await chrome.action.setBadgeText({ text });
     if (text) {
       await chrome.action.setBadgeBackgroundColor({ color: "#FF3D6E" });
-      if (chrome.action.setBadgeTextColor) {
-        await chrome.action.setBadgeTextColor({ color: "#FFF7EE" });
-      }
+      if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: "#FFF7EE" });
     }
     await chrome.action.setTitle({
       title: unread > 0 ? `RSSuperx — ${unread} new signal${unread === 1 ? "" : "s"}` : "RSSuperx — all clear"
     });
-  } catch (error) {
-    /* badge is non-critical */
-  }
+  } catch (error) { /* badge is non-critical */ }
 
   try {
     if (typeof OffscreenCanvas === "undefined") return;
     const live = unread > 0;
     if (!iconCache.has(live)) iconCache.set(live, buildIconSet(live));
     await chrome.action.setIcon({ imageData: iconCache.get(live) });
-  } catch (error) {
-    /* icon rendering is non-critical; Chrome falls back to the default mark */
-  }
+  } catch (error) { /* Chrome falls back to the default mark */ }
 }
 
 function buildIconSet(live) {
@@ -617,7 +631,6 @@ function drawIcon(size, live) {
   const s = size / 128;
 
   ctx.clearRect(0, 0, size, size);
-
   roundRectPath(ctx, 0.5 * s, 0.5 * s, size - s, size - s, 30 * s);
 
   const tile = ctx.createLinearGradient(0, 0, size, size);
@@ -652,8 +665,7 @@ function drawIcon(size, live) {
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.6, 13 * s);
 
-  const radii = size <= 20 ? [34] : [34, 62];
-  for (const r of radii) {
+  for (const r of (size <= 20 ? [34] : [34, 62])) {
     ctx.beginPath();
     ctx.arc(cx, cy, r * s, -Math.PI / 2, 0);
     ctx.stroke();
@@ -717,6 +729,28 @@ function identity(item) {
   return "";
 }
 
+/* Change detector: two independent 32-bit rolls, cheap and synchronous. */
+function revision(item) {
+  const basis = [
+    item.title || "",
+    item.link || "",
+    item.guid || "",
+    item.summary || "",
+    String(item.publishedAt || 0)
+  ].join("\u0001");
+
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+
+  for (let i = 0; i < basis.length; i++) {
+    const c = basis.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = (((h2 << 5) + h2) + c) >>> 0;
+  }
+
+  return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
 function looksLikeFeed(xml) {
   const text = String(xml || "");
   const head = text.slice(0, 4000).toLowerCase();
@@ -760,8 +794,7 @@ function cleanText(value) {
 function tagValue(block, tag) {
   const escaped = tag.replace(/[:/\\]/g, "\\$&");
   const match = block.match(new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)</${escaped}>`, "i"));
-  if (!match) return "";
-  return cleanText(match[1]);
+  return match ? cleanText(match[1]) : "";
 }
 
 function extractLink(block) {
@@ -774,8 +807,7 @@ function extractLink(block) {
     const href = (attrs.match(/href\s*=\s*["']([^"']+)["']/i) || [])[1] || "";
     const rel = ((attrs.match(/rel\s*=\s*["']([^"']+)["']/i) || [])[1] || "alternate").toLowerCase();
     const type = ((attrs.match(/type\s*=\s*["']([^"']+)["']/i) || [])[1] || "").toLowerCase();
-    const inner = stripCdata(match[2] || "").trim();
-    const value = href || inner;
+    const value = href || stripCdata(match[2] || "").trim();
     if (!value) continue;
 
     let score = 0;
@@ -785,10 +817,7 @@ function extractLink(block) {
     if (["self", "edit", "enclosure", "replies", "hub"].includes(rel)) score -= 8;
     if (/^https?:\/\//i.test(value)) score += 1;
 
-    if (score > bestScore) {
-      bestScore = score;
-      best = value;
-    }
+    if (score > bestScore) { bestScore = score; best = value; }
   }
   return decodeEntities(best).trim();
 }
@@ -822,7 +851,9 @@ function parseItems(xml) {
 }
 
 function parseFeedTitle(xml) {
-  const head = String(xml || "").split(/<item[\s>]|<entry[\s>]/i)[0];
+  const head = String(xml || "")
+    .split(/<item[\s>]|<entry[\s>]/i)[0]
+    .replace(/<image[\s>][\s\S]*?<\/image>/gi, "");
   const match = head.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   return match ? cleanText(match[1]).slice(0, 80) : "";
 }
