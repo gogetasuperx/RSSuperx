@@ -10,6 +10,7 @@ const DEFAULTS = {
   density: "comfortable",
   openMode: "tab",
   timeSource: "discovered",
+  renotifyOnUpdate: true,
   confirmDismiss: true,
   showFeedLabel: true,
   relativeTime: true,
@@ -17,13 +18,14 @@ const DEFAULTS = {
   filterFeed: "all"
 };
 
-let STATE = { feeds: [], items: [], status: {}, seen: {}, lastCheckAt: 0 };
+let STATE = { feeds: [], items: [], status: {}, seen: {}, rev: {}, lastCheckAt: 0 };
 let SETTINGS = Object.assign({}, DEFAULTS);
 let activeTab = "inbox";
 let drawerItem = null;
 let undoSnapshot = null;
 let undoTimer = null;
 let renderQueued = false;
+let renderDeferred = false;
 let filterSignature = "";
 let ticker = null;
 
@@ -68,6 +70,15 @@ async function send(type, payload) {
   }
 }
 
+function safeUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function hostOf(url) {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -81,7 +92,6 @@ function feedName(url) {
   return (feed && feed.name) || hostOf(url);
 }
 
-/* Age never rounds up: 43h is 1d, not 2d. */
 function relTime(ts) {
   if (!ts) return "unknown time";
   const diff = Date.now() - ts;
@@ -117,7 +127,8 @@ function timeTooltip(item) {
   return (
     "Received by RSSuperx: " + absolute(item.addedAt) +
     "\nFeed pubDate: " + absolute(item.publishedAt) +
-    "\nShowing: " + showing
+    "\nShowing: " + showing +
+    (item.kind === "update" ? "\nThis item was edited after you first saw it." : "")
   );
 }
 
@@ -138,6 +149,7 @@ function applySettings() {
   );
   $("timeSourceSelect").value = SETTINGS.timeSource === "feed" ? "feed" : "discovered";
   $("openModeSelect").value = SETTINGS.openMode === "background" ? "background" : "tab";
+  $("tglRenotify").checked = SETTINGS.renotifyOnUpdate !== false;
   $("tglConfirm").checked = SETTINGS.confirmDismiss !== false;
   $("tglFeedLabel").checked = SETTINGS.showFeedLabel !== false;
   $("tglRelative").checked = SETTINGS.relativeTime !== false;
@@ -160,9 +172,18 @@ function queueRender() {
   requestAnimationFrame(() => {
     renderQueued = false;
     const active = document.activeElement;
-    if (active && active.classList && active.classList.contains("feed-name-input")) return;
+    if (active && active.classList && active.classList.contains("feed-name-input")) {
+      renderDeferred = true;
+      return;
+    }
     render();
   });
+}
+
+function flushDeferred() {
+  if (!renderDeferred) return;
+  renderDeferred = false;
+  queueRender();
 }
 
 function render() {
@@ -221,7 +242,7 @@ function emptyBlock(kind) {
   if (kind === "nomatch") {
     return el("div", { class: "empty" }, wave, el("h4", { text: "No matches" }), el("p", { text: "Try a different search term or feed filter." }));
   }
-  return el("div", { class: "empty" }, wave, el("h4", { text: "All clear" }), el("p", { text: "Nothing new right now. Fresh items will land here automatically." }));
+  return el("div", { class: "empty" }, wave, el("h4", { text: "All clear" }), el("p", { text: "Nothing new right now. Fresh items and edits will land here automatically." }));
 }
 
 function renderInbox() {
@@ -270,12 +291,14 @@ function renderInbox() {
   }
 
   items.slice(0, 150).forEach((item, index) => {
-    const row = el("li", { class: "item", "data-id": item.id });
+    const isUpdate = item.kind === "update";
+    const row = el("li", { class: "item" + (isUpdate ? " is-update" : ""), "data-id": item.id });
     row.style.animationDelay = Math.min(index * 14, 180) + "ms";
 
     const title = el("a", { class: "title", href: "#", "data-act": "open", text: item.title || "Untitled item" });
 
     const meta = el("div", { class: "meta", title: timeTooltip(item) });
+    if (isUpdate) meta.append(el("span", { class: "kind", text: "updated" }));
     if (SETTINGS.showFeedLabel) meta.append(el("b", { text: feedName(item.feedUrl) }), "·");
     meta.append(timeLabel(itemTime(item)));
     if (SETTINGS.timeSource === "feed" && item.addedAt) {
@@ -371,11 +394,13 @@ function renderStats() {
 
 function renderFooter() {
   const errors = STATE.feeds.filter((f) => (STATE.status[f.url] || {}).ok === false).length;
+  const updates = unreadItems().filter((i) => i.kind === "update").length;
   const dot = $("statusDot");
   dot.className = "dot " + (errors ? "bad" : STATE.feeds.length ? "ok" : "");
 
   $("statusText").textContent = STATE.feeds.length
     ? `${STATE.feeds.length} feed${STATE.feeds.length === 1 ? "" : "s"} · ${unreadItems().length} new` +
+      (updates ? ` · ${updates} edited` : "") +
       (errors ? ` · ${errors} failing` : "")
     : "No feeds subscribed";
 
@@ -414,6 +439,7 @@ function confirmDialog(title, body, okLabel, danger) {
     $("confirmTitle").textContent = title;
     $("confirmBody").textContent = body;
     const ok = $("btnConfirmOk");
+    const cancel = $("btnConfirmCancel");
     ok.textContent = okLabel || "Confirm";
     ok.className = "btn " + (danger ? "danger" : "primary");
     layer.hidden = false;
@@ -422,7 +448,7 @@ function confirmDialog(title, body, okLabel, danger) {
     const finish = (value) => {
       layer.hidden = true;
       ok.removeEventListener("click", onOk);
-      $("btnConfirmCancel").removeEventListener("click", onCancel);
+      cancel.removeEventListener("click", onCancel);
       layer.removeEventListener("click", onBackdrop);
       document.removeEventListener("keydown", onKey, true);
       resolve(value);
@@ -431,12 +457,11 @@ function confirmDialog(title, body, okLabel, danger) {
     const onCancel = () => finish(false);
     const onBackdrop = (e) => { if (e.target === layer) finish(false); };
     const onKey = (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); finish(false); }
-      if (e.key === "Enter") { e.stopPropagation(); finish(true); }
+      if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); finish(false); }
     };
 
     ok.addEventListener("click", onOk);
-    $("btnConfirmCancel").addEventListener("click", onCancel);
+    cancel.addEventListener("click", onCancel);
     layer.addEventListener("click", onBackdrop);
     document.addEventListener("keydown", onKey, true);
   });
@@ -472,7 +497,9 @@ async function snapshot() {
 function openDrawer(item) {
   drawerItem = item;
   $("drawerTitle").textContent = item.title || "Untitled item";
-  $("drawerMeta").textContent = feedName(item.feedUrl) + " · " + hostOf(item.link || item.feedUrl);
+  $("drawerMeta").textContent =
+    feedName(item.feedUrl) + " · " + hostOf(item.link || item.feedUrl) +
+    (item.kind === "update" ? " · edited since you first saw it" : "");
 
   const dates = $("drawerDates");
   dates.textContent = "";
@@ -494,9 +521,15 @@ function closeDrawer() {
 /* ------------------------------------------------------------------ actions */
 
 async function openItem(item) {
+  const target = safeUrl(item.link || item.feedUrl);
+  if (!target) {
+    report("Blocked a non-http link from this feed: " + String(item.link || "").slice(0, 120));
+    return;
+  }
+
   await send("MARK_READ", { id: item.id });
   try {
-    await chrome.tabs.create({ url: item.link || item.feedUrl, active: SETTINGS.openMode !== "background" });
+    await chrome.tabs.create({ url: target, active: SETTINGS.openMode !== "background" });
   } catch (error) {
     report("Could not open link: " + ((error && error.message) || error));
   }
@@ -516,7 +549,7 @@ async function dismissAll() {
   if (SETTINGS.confirmDismiss) {
     const ok = await confirmDialog(
       "Dismiss all new items?",
-      `${count} item${count === 1 ? "" : "s"} will be marked as read. They stay in your seen history, so they will not come back.`,
+      `${count} item${count === 1 ? "" : "s"} will be marked as read. They stay in your seen history, so they will not come back unless the feed edits them.`,
       "Dismiss all"
     );
     if (!ok) return;
@@ -579,7 +612,10 @@ async function checkNow(button) {
   if (!result.ok) showToast("Check failed: " + (result.error || "unknown error"));
   else if (result.skipped) showToast("A check is already running.");
   else if (!result.checked) showToast("Add a feed first.");
-  else showToast(`Checked ${result.checked} feed${result.checked === 1 ? "" : "s"} · ${result.added} new · ${result.errors} failing.`);
+  else {
+    const edited = result.updated ? ` · ${result.updated} edited` : "";
+    showToast(`Checked ${result.checked} feed${result.checked === 1 ? "" : "s"} · ${result.added} new${edited} · ${result.errors} failing.`);
+  }
 }
 
 async function exportBackup() {
@@ -588,16 +624,19 @@ async function exportBackup() {
     const safe = state || {};
     const feeds = Array.isArray(safe.feeds) ? safe.feeds : [];
     const seen = {};
+    const rev = {};
+
     for (const feed of feeds) {
       const list = safe.seen && Array.isArray(safe.seen[feed.url]) ? safe.seen[feed.url] : [];
       seen[feed.url] = list.slice(-MAX_SEEN);
+      rev[feed.url] = (safe.rev && safe.rev[feed.url]) || {};
     }
 
     const backup = {
       app: "RSSuperx",
-      version: 4,
+      version: 5,
       exportedAt: new Date().toISOString(),
-      state: { feeds, seen },
+      state: { feeds, seen, rev },
       settings: settings || {}
     };
 
@@ -634,13 +673,16 @@ async function importBackup(file) {
 
     const before = await snapshot();
     const seen = {};
+    const rev = {};
+
     for (const feed of feeds) {
       const list = source.seen && Array.isArray(source.seen[feed.url]) ? source.seen[feed.url] : [];
       seen[feed.url] = list.slice(-MAX_SEEN);
+      rev[feed.url] = (source.rev && typeof source.rev[feed.url] === "object" && source.rev[feed.url]) || {};
     }
 
     await chrome.storage.local.set({
-      state: { initialized: true, feeds, items: [], seen, status: {}, meta: {}, lastCheckAt: 0, lastPersistAt: 0 }
+      state: { initialized: true, feeds, items: [], seen, rev, status: {}, meta: {}, lastCheckAt: 0 }
     });
 
     if (parsed.settings && typeof parsed.settings === "object") {
@@ -658,7 +700,7 @@ async function importBackup(file) {
 async function resetEverything() {
   const ok = await confirmDialog(
     "Reset everything?",
-    "All feeds, new items and seen history will be erased. Your appearance settings stay. You can undo right after.",
+    "All feeds, new items, seen history and edit fingerprints will be erased. Your appearance settings stay. You can undo right after.",
     "Reset",
     true
   );
@@ -680,16 +722,21 @@ async function undo() {
 
 /* -------------------------------------------------------------------- data */
 
-async function refresh() {
-  const { state, settings } = await chrome.storage.local.get(["state", "settings"]);
-  const s = state || {};
+function adoptState(raw) {
+  const s = raw || {};
   STATE = {
     feeds: Array.isArray(s.feeds) ? s.feeds : [],
     items: Array.isArray(s.items) ? s.items : [],
     status: s.status && typeof s.status === "object" ? s.status : {},
     seen: s.seen && typeof s.seen === "object" ? s.seen : {},
+    rev: s.rev && typeof s.rev === "object" ? s.rev : {},
     lastCheckAt: Number(s.lastCheckAt) || 0
   };
+}
+
+async function refresh() {
+  const { state, settings } = await chrome.storage.local.get(["state", "settings"]);
+  adoptState(state);
   SETTINGS = Object.assign({}, DEFAULTS, settings || {});
   applySettings();
   render();
@@ -731,6 +778,7 @@ function bind() {
   $("intervalSelect").addEventListener("change", (e) => pushSettings({ checkIntervalMinutes: Number(e.target.value) }));
   $("timeSourceSelect").addEventListener("change", (e) => pushSettings({ timeSource: e.target.value }));
   $("openModeSelect").addEventListener("change", (e) => pushSettings({ openMode: e.target.value }));
+  $("tglRenotify").addEventListener("change", (e) => pushSettings({ renotifyOnUpdate: e.target.checked }));
   $("tglConfirm").addEventListener("change", (e) => pushSettings({ confirmDismiss: e.target.checked }));
   $("tglFeedLabel").addEventListener("change", (e) => pushSettings({ showFeedLabel: e.target.checked }));
   $("tglRelative").addEventListener("change", (e) => pushSettings({ relativeTime: e.target.checked }));
@@ -770,6 +818,8 @@ function bind() {
     if (event.key === "Enter" && event.target.classList.contains("feed-name-input")) event.target.blur();
   });
 
+  $("feedList").addEventListener("focusout", () => setTimeout(flushDeferred, 0));
+
   $("btnDrawerClose").addEventListener("click", closeDrawer);
   $("drawer").addEventListener("click", (e) => { if (e.target === $("drawer")) closeDrawer(); });
   $("btnDrawerOpen").addEventListener("click", async () => {
@@ -799,7 +849,8 @@ function bind() {
       else if (!$("toast").hidden) hideToast();
       return;
     }
-    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    const active = document.activeElement;
+    const typing = active && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName);
     if (event.key === "/" && !typing) {
       event.preventDefault();
       switchTab("inbox");
@@ -813,16 +864,7 @@ function bind() {
       SETTINGS = Object.assign({}, DEFAULTS, changes.settings.newValue || {});
       applySettings();
     }
-    if (changes.state) {
-      const s = changes.state.newValue || {};
-      STATE = {
-        feeds: Array.isArray(s.feeds) ? s.feeds : [],
-        items: Array.isArray(s.items) ? s.items : [],
-        status: s.status && typeof s.status === "object" ? s.status : {},
-        seen: s.seen && typeof s.seen === "object" ? s.seen : {},
-        lastCheckAt: Number(s.lastCheckAt) || 0
-      };
-    }
+    if (changes.state) adoptState(changes.state.newValue);
     queueRender();
   });
 
