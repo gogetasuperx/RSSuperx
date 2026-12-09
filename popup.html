@@ -174,12 +174,20 @@
     animation: rise .26s ease both;
   }
   .item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--grad-brand); opacity: .9; }
+  .item.is-update::before { background: var(--grad-live); }
   .item:hover { border-color: color-mix(in srgb, var(--signal) 42%, var(--line)); }
   .item a.title { color: var(--text); text-decoration: none; font-weight: 600; font-size: var(--list-font); display: block; padding-left: 6px; }
   .item a.title:hover { color: var(--signal); text-decoration: underline; text-underline-offset: 2px; }
   .item .meta { grid-column: 1; padding-left: 6px; font-size: 10.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; cursor: help; }
   .item .meta b { font-weight: 600; color: color-mix(in srgb, var(--cyan) 78%, var(--text)); }
   .item .meta em { font-style: normal; opacity: .7; }
+  .kind {
+    font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    padding: 1px 5px; border-radius: 999px;
+    background: color-mix(in srgb, var(--cyan) 20%, transparent);
+    color: color-mix(in srgb, var(--cyan) 85%, var(--text));
+    border: 1px solid color-mix(in srgb, var(--cyan) 45%, transparent);
+  }
   .item .acts { grid-row: 1 / span 2; display: flex; gap: 4px; align-self: center; }
   .mini {
     width: 24px; height: 24px; display: grid; place-items: center; cursor: pointer;
@@ -399,6 +407,10 @@
               <option value="30">30 minutes</option>
               <option value="60">1 hour</option>
             </select>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Re-alert on edits</b><span>Notify again when a seen item changes</span></div>
+            <label class="switch"><input type="checkbox" id="tglRenotify" aria-label="Re-alert on edits"><span class="track"></span><span class="knob"></span></label>
           </div>
           <div class="setrow">
             <div class="lbl"><b>Item timestamp</b><span>Received = when RSSuperx first saw it</span></div>
