@@ -18,6 +18,13 @@ const DEFAULTS = {
   filterFeed: "all"
 };
 
+const ICONS = {
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11.2v5"/><path d="M12 7.7v.7"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
+  jump: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M9.5 7H17v7.5"/></svg>',
+  wave: '<svg viewBox="0 0 120 60" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"><path d="M18 46a26 26 0 0 1 26-26" opacity=".85"/><path d="M18 26a46 46 0 0 1 46 46" opacity=".45"/><circle cx="18" cy="46" r="6" fill="currentColor" stroke="none"/></svg>'
+};
+
 let STATE = { feeds: [], items: [], status: {}, seen: {}, rev: {}, lastCheckAt: 0 };
 let SETTINGS = Object.assign({}, DEFAULTS);
 let activeTab = "inbox";
@@ -47,6 +54,15 @@ function el(tag, attrs, ...kids) {
     node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
   return node;
+}
+
+/* Literal, developer-authored markup only — never feed data. */
+function icon(key) {
+  const holder = document.createElement("span");
+  holder.className = "ico";
+  holder.innerHTML = ICONS[key] || "";
+  holder.setAttribute("aria-hidden", "true");
+  return holder;
 }
 
 function report(message) {
@@ -125,10 +141,12 @@ function absolute(ts) {
 function timeTooltip(item) {
   const showing = SETTINGS.timeSource === "feed" ? "feed date" : "received time";
   return (
-    "Received by RSSuperx: " + absolute(item.addedAt) +
+    (item.title || "Untitled item") +
+    "\n\nReceived by RSSuperx: " + absolute(item.addedAt) +
     "\nFeed pubDate: " + absolute(item.publishedAt) +
     "\nShowing: " + showing +
-    (item.kind === "update" ? "\nThis item was edited after you first saw it." : "")
+    (item.kind === "update" ? "\nEdited after you first saw it." : "") +
+    "\n\nClick anywhere to open · middle-click for a background tab"
   );
 }
 
@@ -223,11 +241,7 @@ function renderFilterOptions() {
 
 function emptyBlock(kind) {
   const wave = el("div");
-  wave.innerHTML =
-    '<svg viewBox="0 0 120 60" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">' +
-    '<path d="M18 46a26 26 0 0 1 26-26" opacity=".85"/>' +
-    '<path d="M18 26a46 46 0 0 1 46 46" opacity=".45"/>' +
-    '<circle cx="18" cy="46" r="6" fill="currentColor" stroke="none"/></svg>';
+  wave.innerHTML = ICONS.wave;
 
   if (kind === "nofeeds") {
     return el(
@@ -243,6 +257,52 @@ function emptyBlock(kind) {
     return el("div", { class: "empty" }, wave, el("h4", { text: "No matches" }), el("p", { text: "Try a different search term or feed filter." }));
   }
   return el("div", { class: "empty" }, wave, el("h4", { text: "All clear" }), el("p", { text: "Nothing new right now. Fresh items and edits will land here automatically." }));
+}
+
+function buildCard(item, index) {
+  const isUpdate = item.kind === "update";
+  const target = safeUrl(item.link || item.feedUrl);
+  const summary = (item.summary || "").trim();
+
+  const row = el("li", { class: "item" + (isUpdate ? " is-update" : ""), "data-id": item.id });
+  row.style.animationDelay = Math.min(index * 14, 180) + "ms";
+
+  /* Whole-card hit surface: a real anchor, so middle-click, ctrl-click
+     and right-click → copy link all behave natively. */
+  const hit = el("a", {
+    class: "hit",
+    href: target || "#",
+    "data-act": "open",
+    title: timeTooltip(item),
+    "aria-label": "Open: " + (item.title || "Untitled item")
+  });
+
+  const head = el("div", { class: "head" });
+  if (isUpdate) head.append(el("span", { class: "kind", text: "edited" }));
+  head.append(el("h3", { class: "title", text: item.title || "Untitled item" }));
+
+  const foot = el("div", { class: "foot" });
+  if (SETTINGS.showFeedLabel) {
+    foot.append(el("span", { class: "src", text: feedName(item.feedUrl) }), el("span", { class: "sep", text: "·" }));
+  }
+  foot.append(
+    el("span", { class: "when", text: timeLabel(itemTime(item)) }),
+    el("span", { class: "jump" }, icon("jump"))
+  );
+
+  const body = el("div", { class: "body" }, head);
+  if (summary) body.append(el("p", { class: "summary", text: summary }));
+  body.append(foot);
+
+  const acts = el(
+    "div",
+    { class: "acts" },
+    el("button", { class: "mini", "data-act": "info", title: "Full summary & exact timestamps", "aria-label": "Details" }, icon("info")),
+    el("button", { class: "mini x", "data-act": "dismiss", title: "Dismiss without opening", "aria-label": "Dismiss" }, icon("close"))
+  );
+
+  row.append(hit, body, acts);
+  return row;
 }
 
 function renderInbox() {
@@ -273,6 +333,8 @@ function renderInbox() {
     return itemTime(b) - itemTime(a);
   });
 
+  const scrollTop = list.parentElement ? list.parentElement.scrollTop : 0;
+
   list.textContent = "";
   emptyHost.textContent = "";
   emptyHost.hidden = true;
@@ -290,31 +352,11 @@ function renderInbox() {
     return;
   }
 
-  items.slice(0, 150).forEach((item, index) => {
-    const isUpdate = item.kind === "update";
-    const row = el("li", { class: "item" + (isUpdate ? " is-update" : ""), "data-id": item.id });
-    row.style.animationDelay = Math.min(index * 14, 180) + "ms";
+  const fragment = document.createDocumentFragment();
+  items.slice(0, 150).forEach((item, index) => fragment.append(buildCard(item, index)));
+  list.append(fragment);
 
-    const title = el("a", { class: "title", href: "#", "data-act": "open", text: item.title || "Untitled item" });
-
-    const meta = el("div", { class: "meta", title: timeTooltip(item) });
-    if (isUpdate) meta.append(el("span", { class: "kind", text: "updated" }));
-    if (SETTINGS.showFeedLabel) meta.append(el("b", { text: feedName(item.feedUrl) }), "·");
-    meta.append(timeLabel(itemTime(item)));
-    if (SETTINGS.timeSource === "feed" && item.addedAt) {
-      meta.append(el("em", { text: "· got " + relTime(item.addedAt) }));
-    }
-
-    const acts = el(
-      "div",
-      { class: "acts" },
-      el("button", { class: "mini", "data-act": "info", title: "Preview", "aria-label": "Preview item", text: "i" }),
-      el("button", { class: "mini x", "data-act": "dismiss", title: "Dismiss", "aria-label": "Dismiss item", text: "×" })
-    );
-
-    row.append(title, meta, acts);
-    list.append(row);
-  });
+  if (list.parentElement) list.parentElement.scrollTop = scrollTop;
 }
 
 function renderFeeds() {
@@ -536,6 +578,11 @@ async function openItem(item) {
   await refresh();
 }
 
+async function clearInBackground(item) {
+  await send("MARK_READ", { id: item.id });
+  await refresh();
+}
+
 async function dismissItem(item) {
   const before = await snapshot();
   await send("DISMISS_ITEM", { id: item.id });
@@ -742,6 +789,12 @@ async function refresh() {
   render();
 }
 
+function itemFromEvent(event) {
+  const row = event.target.closest(".item");
+  if (!row) return null;
+  return STATE.items.find((i) => i.id === row.dataset.id) || null;
+}
+
 /* ------------------------------------------------------------------ wiring */
 
 function bind() {
@@ -786,14 +839,41 @@ function bind() {
   $("itemList").addEventListener("click", async (event) => {
     const trigger = event.target.closest("[data-act]");
     if (!trigger) return;
-    event.preventDefault();
-    const row = trigger.closest(".item");
-    const item = STATE.items.find((i) => i.id === row.dataset.id);
+    const item = itemFromEvent(event);
     if (!item) return;
+
     const action = trigger.dataset.act;
-    if (action === "open") await openItem(item);
-    else if (action === "dismiss") await dismissItem(item);
+
+    if (action === "open") {
+      /* Modifier-click: let the anchor open natively, still clear the card. */
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        await clearInBackground(item);
+        return;
+      }
+      event.preventDefault();
+      await openItem(item);
+      return;
+    }
+
+    event.preventDefault();
+    if (action === "dismiss") await dismissItem(item);
     else if (action === "info") openDrawer(item);
+  });
+
+  $("itemList").addEventListener("auxclick", async (event) => {
+    if (event.button !== 1) return;
+    if (!event.target.closest('a[data-act="open"]')) return;
+    const item = itemFromEvent(event);
+    if (item) await clearInBackground(item);
+  });
+
+  $("itemList").addEventListener("keydown", async (event) => {
+    if (event.key !== " " && event.key !== "Spacebar") return;
+    const hit = event.target.closest('a[data-act="open"]');
+    if (!hit) return;
+    event.preventDefault();
+    const item = itemFromEvent(event);
+    if (item) await openItem(item);
   });
 
   $("feedList").addEventListener("click", async (event) => {
