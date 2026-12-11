@@ -22,6 +22,7 @@
     --row-pad:9px; --row-gap:8px; --list-font:13px;
     --card-pad:10px 11px 9px 13px;
     --title-clamp:2; --summary-clamp:2; --body-gap:5px;
+    --foot-reserve:60px;
   }
 
   body[data-theme="dim"] {
@@ -132,7 +133,7 @@
   .stage { flex: 1; min-height: 0; position: relative; }
   .panel { display: none; flex-direction: column; height: 100%; }
   .panel.is-active { display: flex; animation: rise .22s ease both; }
-  .toolbar { display: flex; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--line-soft); flex-wrap: wrap; }
+  .toolbar { display: flex; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--line-soft); flex-wrap: wrap; align-items: center; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 7px 10px 12px; }
 
   .scroll::-webkit-scrollbar { width: 10px; }
@@ -156,6 +157,7 @@
     background-repeat: no-repeat; background-position: right 9px center; background-size: 10px;
   }
   .grow { flex: 1; min-width: 120px; }
+  #kindFilter { border-color: color-mix(in srgb, var(--cyan) 45%, var(--line)); color: color-mix(in srgb, var(--cyan) 82%, var(--text)); }
 
   .btn {
     font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
@@ -174,6 +176,7 @@
   :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--row-gap); }
+  .ico { display: inline-flex; }
 
   /* ================= inbox card ================= */
   .item {
@@ -199,6 +202,7 @@
   .item:hover::after { opacity: 1; }
   .item:active { transform: translateY(0) scale(.995); }
 
+  .item.is-update { --foot-reserve: 88px; }
   .item.is-update::before { background: var(--grad-live); }
   .item.is-update::after { background: radial-gradient(130% 150% at 0% 0%, color-mix(in srgb, var(--cyan) 16%, transparent), transparent 62%); }
   .item.is-update:hover { border-color: color-mix(in srgb, var(--cyan) 52%, var(--line)); }
@@ -246,7 +250,7 @@
 
   .foot {
     display: flex; align-items: center; gap: 6px;
-    padding-right: 56px; min-width: 0;
+    padding-right: var(--foot-reserve); min-width: 0;
     font-size: 10.5px; color: var(--muted);
   }
   .src {
@@ -269,23 +273,58 @@
   .mini svg { width: 13px; height: 13px; }
   .mini:hover { color: var(--text); border-color: var(--signal); background: var(--overlay); transform: translateY(-1px); }
   .mini.x:hover { color: var(--crimson); border-color: var(--crimson); }
+  .mini.mute:hover { color: var(--cyan); border-color: var(--cyan); }
 
-  /* ================= feed row ================= */
+  /* ================= feed card ================= */
   .feed {
-    display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center;
-    padding: var(--row-pad); border-radius: var(--radius);
+    display: flex; flex-direction: column; gap: 8px;
+    padding: var(--row-pad) 10px; border-radius: var(--radius);
     background: var(--surface); border: 1px solid var(--line-soft);
     animation: rise .26s ease both;
+    transition: border-color .16s ease;
   }
   .feed:hover { border-color: color-mix(in srgb, var(--signal) 34%, var(--line)); }
+  .feed.muted-edits { border-style: dashed; }
+  .feed-top { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); }
   .dot.ok { background: var(--lime); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lime) 20%, transparent); }
   .dot.bad { background: var(--crimson); box-shadow: 0 0 0 3px color-mix(in srgb, var(--crimson) 22%, transparent); animation: pulse 1.9s ease-in-out infinite; }
   .feed .stack { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .feed .stack input { width: 100%; font-size: 12px; font-weight: 600; padding: 4px 7px; }
   .feed .url { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .count { font-size: 10.5px; font-weight: 700; min-width: 22px; text-align: center; padding: 2px 7px; border-radius: 999px; background: var(--grad-action); color: var(--onaction); }
-  .count.zero { background: var(--surface2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+
+  .feed-bottom { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .feed-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .bell { display: inline-flex; color: var(--muted); }
+  .bell svg { width: 14px; height: 14px; }
+  .bell.on { color: var(--lime); }
+  .bell.off { color: var(--crimson); }
+
+  .tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+  .tag.new { background: var(--grad-action); color: var(--onaction); }
+  .tag.edit {
+    background: color-mix(in srgb, var(--cyan) 20%, transparent);
+    color: color-mix(in srgb, var(--cyan) 88%, var(--text));
+    border: 1px solid color-mix(in srgb, var(--cyan) 46%, transparent);
+  }
+  .tag.zero { background: var(--surface2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); border-color: transparent; }
+  .tag.off { opacity: .5; text-decoration: line-through; }
+
+  .seg {
+    display: inline-flex; border: 1px solid var(--line); border-radius: 8px;
+    overflow: hidden; background: var(--surface2);
+  }
+  .seg-btn {
+    border: 0; background: none; color: var(--muted); cursor: pointer;
+    font: inherit; font-size: 10.5px; font-weight: 700; padding: 4px 8px; line-height: 1.2;
+    transition: color .15s ease, background .15s ease;
+  }
+  .seg-btn + .seg-btn { border-left: 1px solid var(--line); }
+  .seg-btn:hover { color: var(--text); background: var(--overlay); }
+  .seg[data-mode="inherit"] .seg-btn[aria-pressed="true"] { background: var(--grad-action); color: var(--onaction); }
+  .seg[data-mode="on"] .seg-btn[aria-pressed="true"] { background: var(--grad-live); color: #04202A; }
+  .seg[data-mode="off"] .seg-btn[aria-pressed="true"] { background: var(--danger); color: #fff; }
+  .seg-btn:focus-visible { outline-offset: -2px; }
 
   .empty { text-align: center; padding: 30px 16px; color: var(--muted); }
   .empty svg { width: 74px; height: 46px; opacity: .85; margin-bottom: 10px; }
@@ -300,7 +339,8 @@
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line-soft);
   }
-  .setrow .lbl { display: flex; flex-direction: column; gap: 2px; }
+  .setrow.accent { border-color: color-mix(in srgb, var(--cyan) 34%, var(--line)); }
+  .setrow .lbl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setrow .lbl b { font-size: 12px; font-weight: 600; }
   .setrow .lbl span { font-size: 10.5px; color: var(--muted); }
   .setlist { display: flex; flex-direction: column; gap: var(--row-gap); }
@@ -430,6 +470,11 @@
       <div class="toolbar">
         <input type="text" id="searchInput" class="grow" placeholder="Search new items…  ( / )" aria-label="Search new items">
         <select id="feedFilter" aria-label="Filter by feed"><option value="all">All feeds</option></select>
+        <select id="kindFilter" aria-label="Filter by kind" hidden>
+          <option value="all">New + edited</option>
+          <option value="new">New only</option>
+          <option value="edited">Edited only</option>
+        </select>
         <select id="sortSelect" aria-label="Sort items">
           <option value="newest">Newest</option>
           <option value="oldest">Oldest</option>
@@ -450,6 +495,7 @@
       </div>
       <div class="toolbar">
         <input type="text" id="feedSearch" class="grow" placeholder="Filter feeds…" aria-label="Filter feeds">
+        <button class="btn tiny" id="btnMuteAllEdits" title="Set every feed to never alert on edits">Mute all edits</button>
       </div>
       <div class="scroll"><ul id="feedList"></ul><div id="feedsEmpty" hidden></div></div>
     </section>
@@ -476,6 +522,18 @@
           </div>
         </div>
 
+        <div class="subhead">Alerts</div>
+        <div class="setlist">
+          <div class="setrow accent">
+            <div class="lbl"><b>Re-alert on edits</b><span id="renotifyHint">Notify again when an item you already saw changes</span></div>
+            <label class="switch"><input type="checkbox" id="tglRenotify" aria-label="Re-alert on edits"><span class="track"></span><span class="knob"></span></label>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Per-feed overrides</b><span id="overrideHint">Auto on every feed</span></div>
+            <button class="btn tiny" id="btnGoFeeds">Open feeds</button>
+          </div>
+        </div>
+
         <div class="subhead">Behaviour</div>
         <div class="setlist">
           <div class="setrow">
@@ -487,10 +545,6 @@
               <option value="30">30 minutes</option>
               <option value="60">1 hour</option>
             </select>
-          </div>
-          <div class="setrow">
-            <div class="lbl"><b>Re-alert on edits</b><span>Notify again when a seen item changes</span></div>
-            <label class="switch"><input type="checkbox" id="tglRenotify" aria-label="Re-alert on edits"><span class="track"></span><span class="knob"></span></label>
           </div>
           <div class="setrow">
             <div class="lbl"><b>Item timestamp</b><span>Received = when RSSuperx first saw it</span></div>
@@ -554,6 +608,7 @@
       <div class="row">
         <button class="btn primary" id="btnDrawerOpen">Open &amp; clear</button>
         <button class="btn" id="btnDrawerCopy">Copy link</button>
+        <button class="btn" id="btnDrawerMute" hidden>Mute edits for this feed</button>
         <button class="btn" id="btnDrawerDismiss">Dismiss</button>
         <button class="btn ghost" id="btnDrawerClose">Close</button>
       </div>
