@@ -7,7 +7,8 @@ const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 const $ = (id) => document.getElementById(id);
 let SETTINGS = {};
-let INFO = {};
+let INFO = { releases: [] };
+let STATE = "none";
 let busy = false;
 
 /* ------------------------------------------------------------------ helpers */
@@ -30,9 +31,8 @@ function progress(pct) {
 
 function setBusy(value) {
   busy = value;
-  for (const id of ["btnApply", "btnCheck", "btnDownload", "btnReload"]) {
-    $(id).disabled = value;
-  }
+  for (const id of ["btnApply", "btnCheck", "btnDownload", "btnReload"]) $(id).disabled = value;
+  if (!value) paint();
 }
 
 async function send(type, payload) {
@@ -44,42 +44,165 @@ async function send(type, payload) {
   }
 }
 
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const key in attrs || {}) {
+    const value = attrs[key];
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+}
+
 function normalizeTag(tag) {
   return String(tag || "").trim().replace(/^v/i, "");
 }
 
-function compareVersions(a, b) {
-  const pa = normalizeTag(a).split("-");
-  const pb = normalizeTag(b).split("-");
-  const na = (pa[0] || "0").split(".").map((n) => parseInt(n, 10) || 0);
-  const nb = (pb[0] || "0").split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(na.length, nb.length); i++) {
-    const d = (na[i] || 0) - (nb[i] || 0);
-    if (d !== 0) return d > 0 ? 1 : -1;
+function prettyTag(tag) {
+  const raw = String(tag || "").trim();
+  if (!raw) return "—";
+  return /^v/i.test(raw) ? raw : "v" + raw;
+}
+
+function parseTag(tag) {
+  const raw = normalizeTag(tag).split("+")[0];
+  const dash = raw.indexOf("-");
+  const base = dash >= 0 ? raw.slice(0, dash) : raw;
+  const pre = dash >= 0 ? raw.slice(dash + 1).split(".").filter(Boolean) : [];
+  const nums = base.split(".").map((n) => parseInt(n, 10) || 0);
+  while (nums.length < 3) nums.push(0);
+  return { nums, pre };
+}
+
+function comparePre(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) { const d = Number(x) - Number(y); if (d !== 0) return d > 0 ? 1 : -1; continue; }
+    if (nx) return -1;
+    if (ny) return 1;
+    if (x !== y) return x > y ? 1 : -1;
   }
-  if (pa.length > 1 && pb.length === 1) return -1;
-  if (pa.length === 1 && pb.length > 1) return 1;
-  if (pa.length > 1 && pb.length > 1) return pa[1] > pb[1] ? 1 : pa[1] < pb[1] ? -1 : 0;
   return 0;
 }
 
-function available() {
-  return Boolean(INFO.tag) && compareVersions(INFO.tag, CURRENT) > 0;
+function compareTags(a, b) {
+  const A = parseTag(a), B = parseTag(b);
+  for (let i = 0; i < Math.max(A.nums.length, B.nums.length); i++) {
+    const d = (A.nums[i] || 0) - (B.nums[i] || 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  if (!A.pre.length && !B.pre.length) return 0;
+  if (!A.pre.length) return 1;
+  if (!B.pre.length) return -1;
+  return comparePre(A.pre, B.pre);
+}
+
+function installedRef() {
+  return INFO.installedTag || CURRENT;
+}
+
+function targetRelease() {
+  const list = Array.isArray(INFO.releases) ? INFO.releases : [];
+  return list.find((r) => r.tag === INFO.selectedTag) || list.find((r) => r.tag === INFO.tag) || null;
 }
 
 /* -------------------------------------------------------------------- paint */
 
+function renderReleases() {
+  const host = $("releaseList");
+  host.textContent = "";
+
+  const list = Array.isArray(INFO.releases) ? INFO.releases : [];
+  if (!list.length) {
+    host.append(el("div", { class: "rel" }, el("span"),
+      el("div", { class: "meta" }, el("div", { class: "sub", text: INFO.error || "No releases on this channel yet." })),
+      el("span")));
+    return;
+  }
+
+  const installed = installedRef();
+
+  for (const release of list) {
+    const isTarget = release.tag === (INFO.selectedTag || INFO.tag);
+    const isInstalled = compareTags(release.tag, installed) === 0 && Boolean(INFO.installedTag);
+    const cmp = compareTags(release.tag, installed);
+
+    const row = el("div", {
+      class: "rel" + (isTarget ? " target" : "") + (isInstalled ? " installed" : ""),
+      "data-tag": release.tag
+    });
+
+    const pick = el("button", {
+      class: "pick", "data-act": "target",
+      title: isTarget ? "Current target" : "Target this release",
+      "aria-label": "Target " + release.tag,
+      "aria-pressed": String(isTarget)
+    });
+
+    const pills = [
+      el("span", { class: "pill " + (release.prerelease ? "pre" : "stable"), text: release.prerelease ? "pre-release" : "stable" })
+    ];
+    if (isInstalled) pills.push(el("span", { class: "pill here", text: "installed" }));
+    else if (cmp > 0) pills.push(el("span", { class: "pill", text: "newer" }));
+    else if (cmp < 0) pills.push(el("span", { class: "pill", text: "older" }));
+
+    const when = release.publishedAt ? new Date(release.publishedAt).toLocaleString() : "unknown date";
+
+    const meta = el("div", { class: "meta" },
+      el("div", { class: "tag" }, prettyTag(release.tag), pills),
+      el("div", { class: "sub", title: release.name, text: when + (release.name && release.name !== release.tag ? " · " + release.name : "") }));
+
+    const mark = el("button", {
+      class: "mark", "data-act": "mark",
+      title: "Tell RSSuperx this is the build currently running",
+      text: isInstalled ? "Unmark" : "Mark installed"
+    });
+
+    row.append(pick, meta, mark);
+    host.append(row);
+  }
+}
+
+function renderInstalledSelect() {
+  const select = $("installedTag");
+  const list = Array.isArray(INFO.releases) ? INFO.releases : [];
+  const wanted = INFO.installedTag || "";
+  select.textContent = "";
+  select.append(el("option", { value: "", text: "Unknown — use manifest version" }));
+  for (const release of list) {
+    select.append(el("option", { value: release.tag, text: prettyTag(release.tag) + (release.prerelease ? " (pre)" : "") }));
+  }
+  select.value = list.some((r) => r.tag === wanted) ? wanted : "";
+}
+
 function paint() {
-  $("verCurrent").textContent = "v" + CURRENT;
+  const target = targetRelease();
+
+  $("verCurrent").textContent = INFO.installedTag ? prettyTag(INFO.installedTag) : "v" + CURRENT;
+  $("curBadge").textContent = INFO.installedTag ? "stamped" : "manifest";
+  $("curBadge").className = "badge " + (INFO.installedTag ? "ok" : "");
+
   $("repo").value = SETTINGS.updateRepo || "";
   $("channel").value = SETTINGS.updateChannel || "prerelease";
   $("hours").value = String(SETTINGS.updateCheckHours ?? 12);
+
+  renderReleases();
+  renderInstalledSelect();
 
   const row = $("statusRow");
   const text = $("statusText");
   const badge = $("latestBadge");
 
-  if (INFO.error) {
+  if (INFO.error && !target) {
     $("verLatest").textContent = "—";
     badge.textContent = "error";
     badge.className = "badge";
@@ -92,7 +215,7 @@ function paint() {
     return;
   }
 
-  if (!INFO.tag) {
+  if (!target) {
     $("verLatest").textContent = "—";
     badge.textContent = "none";
     badge.className = "badge";
@@ -105,24 +228,30 @@ function paint() {
     return;
   }
 
-  $("verLatest").textContent = "v" + normalizeTag(INFO.tag);
-  badge.textContent = INFO.prerelease ? "pre-release" : "stable";
-  badge.className = "badge " + (INFO.prerelease ? "pre" : "ok");
+  $("verLatest").textContent = prettyTag(target.tag);
+  badge.textContent = target.prerelease ? "pre-release" : "stable";
+  badge.className = "badge " + (target.prerelease ? "pre" : "ok");
 
-  const when = INFO.publishedAt ? new Date(INFO.publishedAt).toLocaleString() : "unknown date";
-  const dismissed = SETTINGS.updateDismissed === INFO.tag;
+  const when = target.publishedAt ? new Date(target.publishedAt).toLocaleString() : "unknown date";
+  const dismissed = SETTINGS.updateDismissed === target.tag;
 
-  if (available()) {
+  if (STATE === "newer") {
     row.className = "status new";
     text.textContent = `Update available — published ${when}.` + (dismissed ? " (hidden from the badge)" : "");
-  } else {
+  } else if (STATE === "unknown-build") {
+    row.className = "status warn";
+    text.textContent = `Same base version, pre-release build. Mark the build you installed so comparisons become exact.`;
+  } else if (STATE === "current") {
     row.className = "status ok";
-    text.textContent = `You are up to date — newest release published ${when}.`;
+    text.textContent = `Target matches the installed build — published ${when}.`;
+  } else {
+    row.className = "status";
+    text.textContent = `Target is older than the installed build — published ${when}. Applying it will roll back.`;
   }
 
-  $("notes").textContent = (INFO.name ? INFO.name + "\n\n" : "") + (INFO.body || "This release has no description.");
+  $("notes").textContent = (target.name ? target.name + "\n\n" : "") + (target.body || "This release has no description.");
   $("btnApply").disabled = busy;
-  $("btnDownload").disabled = false;
+  $("btnDownload").disabled = busy;
   $("btnDismiss").disabled = false;
   $("btnDismiss").textContent = dismissed ? "Un-hide this version" : "Hide this version";
 }
@@ -131,7 +260,8 @@ async function refresh() {
   const { settings } = await chrome.storage.local.get("settings");
   SETTINGS = settings || {};
   const result = await send("GET_UPDATE");
-  INFO = (result && result.info) || {};
+  INFO = (result && result.info) || { releases: [] };
+  STATE = (result && result.state) || "none";
   paint();
 }
 
@@ -166,18 +296,14 @@ function readEntries(buffer) {
 
   for (let i = 0; i < count; i++) {
     if (view.getUint32(p, true) !== 0x02014b50) throw new Error("Corrupt central directory.");
-
-    const method = view.getUint16(p + 10, true);
-    const compSize = view.getUint32(p + 20, true);
-    const rawSize = view.getUint32(p + 24, true);
-    const nameLen = view.getUint16(p + 28, true);
-    const extraLen = view.getUint16(p + 30, true);
-    const commentLen = view.getUint16(p + 32, true);
-    const localOffset = view.getUint32(p + 42, true);
-    const name = decoder.decode(new Uint8Array(buffer, p + 46, nameLen));
-
-    entries.push({ name, method, compSize, rawSize, localOffset });
-    p += 46 + nameLen + extraLen + commentLen;
+    entries.push({
+      method: view.getUint16(p + 10, true),
+      compSize: view.getUint32(p + 20, true),
+      rawSize: view.getUint32(p + 24, true),
+      localOffset: view.getUint32(p + 42, true),
+      name: decoder.decode(new Uint8Array(buffer, p + 46, view.getUint16(p + 28, true)))
+    });
+    p += 46 + view.getUint16(p + 28, true) + view.getUint16(p + 30, true) + view.getUint16(p + 32, true);
   }
   return entries;
 }
@@ -188,7 +314,7 @@ function safeRelativePath(name) {
   if (cleaned.startsWith("/") || /^[a-z]:/i.test(cleaned)) return null;
 
   const parts = cleaned.split("/").filter(Boolean);
-  if (parts.length < 2) return null;                 /* strip the GitHub root folder */
+  if (parts.length < 2) return null;
   const relative = parts.slice(1);
   if (relative.some((part) => part === ".." || part === ".")) return null;
   if (relative.some((part) => part.length > 120)) return null;
@@ -209,9 +335,7 @@ async function extract(buffer) {
     const off = entry.localOffset;
     if (view.getUint32(off, true) !== 0x04034b50) throw new Error("Corrupt local header for " + path.join("/"));
 
-    const nameLen = view.getUint16(off + 26, true);
-    const extraLen = view.getUint16(off + 28, true);
-    const start = off + 30 + nameLen + extraLen;
+    const start = off + 30 + view.getUint16(off + 26, true) + view.getUint16(off + 28, true);
     const slice = new Uint8Array(buffer, start, entry.compSize);
 
     let data;
@@ -286,18 +410,16 @@ function zipAllowed(url) {
 
 async function applyUpdate() {
   if (busy) return;
+  const target = targetRelease();
 
+  if (!target) { log("Pick a release first.", "warn"); return; }
   if (typeof window.showDirectoryPicker !== "function") {
     log("This browser will not open a folder picker from an extension page.", "warn");
-    log("Use Download ZIP, replace the files manually, then press Reload extension.", "step");
+    log("Use Download ZIP, replace the files manually, then Reload extension.", "step");
     return;
   }
-  if (!available()) {
-    log("Already on the newest release for this channel.", "warn");
-    return;
-  }
-  if (!zipAllowed(INFO.zipUrl)) {
-    log("Refusing to download from an unexpected host: " + INFO.zipUrl, "bad");
+  if (!zipAllowed(target.zipUrl)) {
+    log("Refusing to download from an unexpected host: " + target.zipUrl, "bad");
     return;
   }
 
@@ -305,6 +427,7 @@ async function applyUpdate() {
   progress(4);
 
   try {
+    log(`Target ${prettyTag(target.tag)}${target.prerelease ? " (pre-release)" : ""}.`, "step");
     log("Pick your RSSuperx extension folder (the one containing manifest.json).", "step");
     const dir = await window.showDirectoryPicker({ id: "rssuperx-update", mode: "readwrite" });
 
@@ -314,11 +437,10 @@ async function applyUpdate() {
     }
 
     progress(12);
-    const oldVersion = await verifyTarget(dir);
-    log(`Target verified: RSSuperx v${oldVersion}.`, "ok");
+    log(`Target verified: RSSuperx v${await verifyTarget(dir)}.`, "ok");
 
-    log(`Downloading ${INFO.tag} …`, "step");
-    const response = await fetch(INFO.zipUrl, { cache: "no-store", redirect: "follow" });
+    log("Downloading…", "step");
+    const response = await fetch(target.zipUrl, { cache: "no-store", redirect: "follow" });
     if (!response.ok) throw new Error("Download failed: HTTP " + response.status);
     const buffer = await response.arrayBuffer();
     progress(45);
@@ -334,35 +456,39 @@ async function applyUpdate() {
     if (incoming.name !== chrome.runtime.getManifest().name) {
       throw new Error("The downloaded package is a different extension. Aborting.");
     }
-    log(`Package declares v${incoming.version}.`, "info");
+    log(`Package declares manifest v${incoming.version}.`, "info");
 
-    let written = 0;
-    let skipped = 0;
+    let written = 0, skipped = 0;
     for (let i = 0; i < files.length; i++) {
       const changed = await writeFile(dir, files[i].path, files[i].data);
       if (changed) { written++; log("wrote " + files[i].path.join("/"), "ok"); }
       else skipped++;
       progress(60 + Math.round(((i + 1) / files.length) * 35));
     }
-
     log(`${written} file(s) updated, ${skipped} unchanged.`, "ok");
+
+    /* Stamp the tag: manifest versions cannot express -beta.N. */
     await chrome.storage.local.set({
-      update: Object.assign({}, INFO, { justUpdated: normalizeTag(incoming.version || INFO.tag) })
+      update: Object.assign({}, INFO, {
+        installedTag: target.tag,
+        selectedTag: target.tag,
+        justUpdated: target.tag
+      })
     });
+    log(`Stamped installed build as ${prettyTag(target.tag)}.`, "ok");
 
     progress(100);
-    log("Reloading the extension in 3 seconds — this tab will close.", "step");
+    log("Reloading in 3 seconds — this tab will close.", "step");
     for (let n = 3; n > 0; n--) {
       log(`… ${n}`, "info");
       await new Promise((r) => setTimeout(r, 1000));
     }
     await send("RELOAD_EXTENSION");
   } catch (error) {
-    const message = (error && error.message) || String(error);
     if (error && error.name === "AbortError") {
       log("Folder selection cancelled — nothing was changed.", "warn");
     } else {
-      log(message, "bad");
+      log((error && error.message) || String(error), "bad");
       log("Fall back to Download ZIP + manual replace + Reload extension.", "step");
     }
     progress(0);
@@ -371,21 +497,17 @@ async function applyUpdate() {
 }
 
 async function downloadZip() {
-  if (!INFO.tag) return;
-  if (!zipAllowed(INFO.zipUrl)) { log("Unexpected download host — blocked.", "bad"); return; }
-  log("Starting ZIP download…", "step");
+  const target = targetRelease();
+  if (!target) return;
+  if (!zipAllowed(target.zipUrl)) { log("Unexpected download host — blocked.", "bad"); return; }
+  log(`Starting ZIP download for ${prettyTag(target.tag)}…`, "step");
   const link = document.createElement("a");
-  link.href = INFO.zipUrl;
-  link.download = `rssuperx-${normalizeTag(INFO.tag)}.zip`;
+  link.href = target.zipUrl;
+  link.download = `rssuperx-${normalizeTag(target.tag)}.zip`;
   document.body.append(link);
   link.click();
   link.remove();
-  log("Extract it, copy the inner folder's contents over your extension folder, then Reload.", "info");
-}
-
-async function reloadExtension() {
-  log("Reloading — this tab will close.", "step");
-  await send("RELOAD_EXTENSION");
+  log("After replacing files, Reload and then Mark installed on this release.", "info");
 }
 
 async function checkNow() {
@@ -393,10 +515,15 @@ async function checkNow() {
   setBusy(true);
   log("Querying GitHub releases…", "step");
   const result = await send("CHECK_UPDATE");
-  INFO = (result && result.info) || INFO;
+  if (result && result.info) INFO = result.info;
+  STATE = (result && result.state) || STATE;
+
   if (result && result.ok) {
-    log(result.unchanged ? "No change since the last check." : `Newest tag: ${INFO.tag || "none"}`, "ok");
-    if (available()) log(`v${normalizeTag(INFO.tag)} is newer than v${CURRENT}.`, "ok");
+    const count = (INFO.releases || []).length;
+    const pre = (INFO.releases || []).filter((r) => r.prerelease).length;
+    log(result.unchanged ? "No change since the last check." : `${count} release(s), ${pre} pre-release(s).`, "ok");
+    if (STATE === "newer") log(`${prettyTag(INFO.tag)} is newer than ${prettyTag(installedRef())}.`, "ok");
+    else if (STATE === "unknown-build") log("Installed pre-release build is unstamped — use Mark installed.", "warn");
   } else {
     log((result && result.error) || "Check failed.", "bad");
   }
@@ -427,28 +554,62 @@ function bind() {
   $("btnCheck").addEventListener("click", checkNow);
   $("btnApply").addEventListener("click", applyUpdate);
   $("btnDownload").addEventListener("click", downloadZip);
-  $("btnReload").addEventListener("click", reloadExtension);
+  $("btnReload").addEventListener("click", async () => {
+    log("Reloading — this tab will close.", "step");
+    await send("RELOAD_EXTENSION");
+  });
 
   $("btnRelease").addEventListener("click", () => {
-    const url = INFO.htmlUrl || `https://github.com/${SETTINGS.updateRepo}/releases`;
-    chrome.tabs.create({ url });
+    const target = targetRelease();
+    chrome.tabs.create({ url: (target && target.htmlUrl) || `https://github.com/${SETTINGS.updateRepo}/releases` });
   });
 
   $("btnCopy").addEventListener("click", async () => {
-    if (!INFO.zipUrl) return;
+    const target = targetRelease();
+    if (!target) return;
     try {
-      await navigator.clipboard.writeText(INFO.zipUrl);
+      await navigator.clipboard.writeText(target.zipUrl);
       log("ZIP link copied to clipboard.", "ok");
     } catch {
-      log("Clipboard unavailable — link: " + INFO.zipUrl, "warn");
+      log("Clipboard unavailable — link: " + target.zipUrl, "warn");
     }
   });
 
   $("btnDismiss").addEventListener("click", async () => {
-    const hide = SETTINGS.updateDismissed !== INFO.tag;
-    await send("DISMISS_UPDATE", { tag: hide ? INFO.tag : "" });
+    const target = targetRelease();
+    if (!target) return;
+    const hide = SETTINGS.updateDismissed !== target.tag;
+    await send("DISMISS_UPDATE", { tag: hide ? target.tag : "" });
     await refresh();
-    log(hide ? "Badge hidden for " + INFO.tag : "Badge restored for " + INFO.tag, "info");
+    log(hide ? "Badge hidden for " + target.tag : "Badge restored for " + target.tag, "info");
+  });
+
+  $("releaseList").addEventListener("click", async (event) => {
+    const trigger = event.target.closest("[data-act]");
+    if (!trigger) return;
+    const tag = trigger.closest(".rel").dataset.tag;
+    if (!tag) return;
+
+    if (trigger.dataset.act === "target") {
+      const result = await send("SELECT_RELEASE", { tag });
+      if (result && result.ok) { INFO = result.info; STATE = result.state; paint(); log("Target set to " + prettyTag(tag), "step"); }
+      else log((result && result.error) || "Could not select release.", "bad");
+      return;
+    }
+
+    const unmark = INFO.installedTag === tag;
+    const result = await send("SET_INSTALLED_TAG", { tag: unmark ? "" : tag });
+    if (result && result.ok) {
+      INFO = result.info;
+      STATE = result.state;
+      paint();
+      log(unmark ? "Installed build cleared — falling back to manifest version." : "Installed build stamped as " + prettyTag(tag), "ok");
+    }
+  });
+
+  $("installedTag").addEventListener("change", async (e) => {
+    const result = await send("SET_INSTALLED_TAG", { tag: e.target.value });
+    if (result && result.ok) { INFO = result.info; STATE = result.state; paint(); }
   });
 
   $("repo").addEventListener("change", (e) => pushSettings({ updateRepo: e.target.value.trim() }));
@@ -458,7 +619,7 @@ function bind() {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.settings) SETTINGS = changes.settings.newValue || {};
-    if (changes.update) INFO = changes.update.newValue || {};
+    if (changes.update) INFO = changes.update.newValue || { releases: [] };
     paint();
   });
 }
@@ -466,7 +627,9 @@ function bind() {
 (async function init() {
   bind();
   capability();
-  log(`Installed version v${CURRENT}.`, "info");
+  log(`Manifest version v${CURRENT}.`, "info");
   await refresh();
+  if (INFO.installedTag) log(`Installed build stamped as ${prettyTag(INFO.installedTag)}.`, "ok");
+  else log("Installed build not stamped — pre-release comparisons use the manifest version.", "warn");
   if (!INFO.checkedAt) await checkNow();
 })();
