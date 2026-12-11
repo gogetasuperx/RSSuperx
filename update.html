@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSSuperx — Update</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  [hidden]{display:none!important}
+  :root{
+    --bg:#06070B; --surface:#0D1017; --surface2:#131824; --overlay:#171D2B;
+    --line:#242C3E; --line-soft:#19202E; --text:#F3EDE5; --muted:#8D97AC;
+    --signal:#FF8A1F; --ember:#FFB020; --crimson:#FF3D6E; --violet:#8B5CF6;
+    --cyan:#22D3EE; --lime:#A3E635; --danger:#E11D48;
+    --grad:linear-gradient(115deg,#FF9A1F,#FF3D6E 52%,#8B5CF6);
+    --action:linear-gradient(115deg,#FFB020,#FF8A1F);
+    --live:linear-gradient(115deg,#22D3EE,#A3E635);
+    --onaction:#1A0B02;
+  }
+  body{
+    margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+    font:400 14px/1.6 "Segoe UI",Inter,system-ui,-apple-system,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;position:relative;overflow-x:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+    background:
+      radial-gradient(760px 440px at 4% -10%,rgba(255,138,31,.30),transparent 68%),
+      radial-gradient(680px 480px at 100% 0%,rgba(139,92,246,.28),transparent 70%),
+      radial-gradient(820px 540px at 50% 118%,rgba(34,211,238,.16),transparent 72%);
+  }
+  body::after{
+    content:"";position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.05;mix-blend-mode:overlay;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .wrap{position:relative;z-index:2;max-width:1080px;margin:0 auto;padding:34px 22px 70px}
+
+  .masthead{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px}
+  .masthead svg{width:46px;height:46px;filter:drop-shadow(0 6px 18px rgba(255,138,31,.45))}
+  .kicker{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--muted)}
+  h1{margin:0;font-size:27px;letter-spacing:-.5px}
+  .lede{max-width:70ch;color:var(--muted);font-size:13.5px;margin:10px 0 26px}
+  .lede b{color:var(--text);font-weight:600}
+
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px;align-items:start}
+  @media (max-width:920px){.grid{grid-template-columns:1fr}}
+
+  .panel{background:linear-gradient(180deg,var(--surface),rgba(6,7,11,.6));border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 30px 60px -40px #000}
+  .panel h2{margin:0 0 4px;font-size:14px}
+  .panel .hint{margin:0 0 16px;font-size:11.5px;color:var(--muted)}
+
+  .versions{display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center;margin-bottom:18px}
+  .vcard{padding:16px;border-radius:14px;border:1px solid var(--line-soft);background:var(--surface2);text-align:center}
+  .vcard span{display:block;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .vcard b{font-size:23px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+  .vcard.next{border-color:color-mix(in srgb,var(--cyan) 45%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--cyan) 18%,transparent)}
+  .vcard.next b{background:var(--live);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .arrow{font-size:22px;color:var(--muted)}
+  .badge{display:inline-block;margin-top:8px;font-size:9.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .badge.pre{color:var(--ember);border-color:color-mix(in srgb,var(--ember) 50%,var(--line))}
+  .badge.ok{color:var(--lime);border-color:color-mix(in srgb,var(--lime) 50%,var(--line))}
+
+  .status{display:flex;align-items:center;gap:9px;padding:11px 13px;border-radius:12px;border:1px solid var(--line-soft);background:var(--surface2);font-size:12.5px;margin-bottom:16px}
+  .status .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+  .status.ok .dot{background:var(--lime);box-shadow:0 0 0 3px color-mix(in srgb,var(--lime) 20%,transparent)}
+  .status.new .dot{background:var(--cyan);box-shadow:0 0 0 3px color-mix(in srgb,var(--cyan) 22%,transparent);animation:pulse 1.8s ease-in-out infinite}
+  .status.bad .dot{background:var(--crimson);box-shadow:0 0 0 3px color-mix(in srgb,var(--crimson) 22%,transparent)}
+
+  .notes{max-height:280px;overflow-y:auto;padding:14px;border-radius:12px;background:#05070C;border:1px solid var(--line);
+    font:400 12.5px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#C8D2E4}
+  .notes::-webkit-scrollbar,.log::-webkit-scrollbar,.rail::-webkit-scrollbar{width:10px}
+  .notes::-webkit-scrollbar-track,.log::-webkit-scrollbar-track,.rail::-webkit-scrollbar-track{background:rgba(19,24,36,.7);border-radius:999px}
+  .notes::-webkit-scrollbar-thumb,.log::-webkit-scrollbar-thumb,.rail::-webkit-scrollbar-thumb{border-radius:999px;border:2px solid transparent;background-clip:padding-box;background-color:rgba(255,138,31,.55)}
+  .notes::-webkit-scrollbar-thumb:hover,.log::-webkit-scrollbar-thumb:hover,.rail::-webkit-scrollbar-thumb:hover{background-color:var(--signal)}
+
+  .log{margin-top:16px;max-height:210px;overflow-y:auto;padding:12px;border-radius:12px;background:#05070C;border:1px solid var(--line);
+    font:400 11.5px/1.75 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .log div{display:flex;gap:9px}
+  .log time{color:#5A6478;flex:none}
+  .log .t-ok{color:var(--lime)} .log .t-warn{color:var(--ember)} .log .t-bad{color:var(--crimson)} .log .t-info{color:#C8D2E4} .log .t-step{color:var(--cyan)}
+
+  .bar{height:5px;border-radius:999px;background:var(--surface2);overflow:hidden;margin-top:14px;border:1px solid var(--line-soft)}
+  .bar i{display:block;height:100%;width:0;background:var(--live);transition:width .25s ease}
+
+  .rail{position:sticky;top:20px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 40px);overflow-y:auto;padding-right:4px}
+  .ctrl{display:flex;flex-direction:column;gap:6px;padding:9px 0;border-bottom:1px solid var(--line-soft)}
+  .ctrl:last-of-type{border-bottom:0}
+  .ctrl label{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  input[type=text],select{width:100%;font:inherit;font-size:12.5px;color:var(--text);background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;outline:none}
+  select{appearance:none;cursor:pointer;padding-right:26px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%238D97AC' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 9px center;background-size:10px}
+  input:focus,select:focus{border-color:var(--signal);box-shadow:0 0 0 3px rgba(255,138,31,.22)}
+
+  .btn{font:inherit;font-size:12.5px;font-weight:650;cursor:pointer;border-radius:10px;padding:10px 13px;border:1px solid var(--line);background:var(--surface2);color:var(--text);transition:transform .12s ease,border-color .16s ease,opacity .16s ease}
+  .btn:hover{border-color:var(--signal);transform:translateY(-1px)}
+  .btn:active{transform:translateY(0) scale(.98)}
+  .btn[disabled]{opacity:.45;cursor:default;transform:none}
+  .btn.primary{background:var(--action);color:var(--onaction);border-color:transparent;box-shadow:0 10px 24px -14px var(--signal)}
+  .btn.live{background:var(--live);color:#04202A;border-color:transparent}
+  .btn.wide{width:100%}
+  .btnrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .stack{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+
+  .note{margin-top:14px;padding:11px 12px;border-radius:12px;border:1px solid var(--line-soft);background:rgba(34,211,238,.06);font-size:11.5px;color:var(--muted);line-height:1.65}
+  .note b{color:var(--cyan)}
+  .note.warn{background:rgba(255,176,32,.07);border-color:color-mix(in srgb,var(--ember) 30%,var(--line-soft))}
+  .note.warn b{color:var(--ember)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:var(--ember)}
+  ol{margin:8px 0 0;padding-left:18px;font-size:12px;color:var(--muted);line-height:1.85}
+  ol b{color:var(--text);font-weight:600}
+  :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="masthead">
+    <svg viewBox="0 0 128 128" aria-hidden="true">
+      <defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9A1F"/><stop offset=".52" stop-color="#FF3D6E"/><stop offset="1" stop-color="#7C3AED"/></linearGradient></defs>
+      <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#mg)"/>
+      <g fill="none" stroke="#FFF7EE" stroke-width="13" stroke-linecap="round"><path d="M42 52a34 34 0 0 1 34 34"/><path d="M42 24a62 62 0 0 1 62 62"/></g>
+      <circle cx="42" cy="86" r="12" fill="#FFF7EE"/>
+    </svg>
+    <div>
+      <div class="kicker">RSSuperx</div>
+      <h1>Update assistant</h1>
+    </div>
+  </header>
+
+  <p class="lede">Chrome cannot let an extension overwrite its own folder unattended. This page does the next best thing: it fetches the release, unzips it in memory, and writes the files into the folder <b>you</b> pick — then restarts the extension. If the browser refuses the folder picker, use the manual path below.</p>
+
+  <div class="grid">
+    <section class="panel">
+      <div class="versions">
+        <div class="vcard"><span>Installed</span><b id="verCurrent">—</b><span class="badge" id="curBadge">running</span></div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="vcard next"><span>Latest</span><b id="verLatest">—</b><span class="badge" id="latestBadge">checking</span></div>
+      </div>
+
+      <div class="status" id="statusRow"><span class="dot"></span><span id="statusText">Checking GitHub…</span></div>
+
+      <h2>Release notes</h2>
+      <p class="hint">Published description of the newest release on your channel.</p>
+      <div class="notes" id="notes">Nothing fetched yet.</div>
+
+      <div class="bar" aria-hidden="true"><i id="progress"></i></div>
+      <div class="log" id="log" role="log" aria-live="polite"></div>
+
+      <div class="note warn">
+        <b>Before applying:</b> your feeds, seen history and settings live in Chrome storage, not in the folder — they survive the update. Only files present in the release are overwritten; anything else in the folder is left alone.
+      </div>
+
+      <div class="note">
+        <b>Manual path</b>
+        <ol>
+          <li>Press <b>Download ZIP</b> and extract it.</li>
+          <li>Open the extracted folder — inside is one nested folder containing <code>manifest.json</code>.</li>
+          <li>Copy <b>the contents</b> of that nested folder over your existing extension folder, replacing files.</li>
+          <li>Press <b>Reload extension</b> below. Chrome re-reads the folder immediately.</li>
+        </ol>
+      </div>
+    </section>
+
+    <aside class="panel rail">
+      <div>
+        <h2>Controls</h2>
+        <p class="hint">Everything applies immediately.</p>
+      </div>
+
+      <div class="ctrl">
+        <label for="repo">GitHub repository</label>
+        <input type="text" id="repo" placeholder="owner/name" spellcheck="false">
+      </div>
+
+      <div class="ctrl">
+        <label for="channel">Release channel</label>
+        <select id="channel">
+          <option value="prerelease">Include pre-releases</option>
+          <option value="stable">Stable only</option>
+        </select>
+      </div>
+
+      <div class="ctrl">
+        <label for="hours">Check automatically</label>
+        <select id="hours">
+          <option value="0">Off</option>
+          <option value="6">Every 6 hours</option>
+          <option value="12">Every 12 hours</option>
+          <option value="24">Once a day</option>
+        </select>
+      </div>
+
+      <div class="stack">
+        <button class="btn wide" id="btnCheck">Check for updates</button>
+        <button class="btn wide live" id="btnApply">Apply update automatically</button>
+        <button class="btn wide" id="btnDownload">Download ZIP</button>
+        <button class="btn wide primary" id="btnReload">Reload extension</button>
+        <div class="btnrow">
+          <button class="btn" id="btnRelease">Release page</button>
+          <button class="btn" id="btnCopy">Copy ZIP link</button>
+        </div>
+        <button class="btn wide" id="btnDismiss">Hide this version</button>
+      </div>
+
+      <div class="note" id="capability">Checking what this browser allows…</div>
+    </aside>
+  </div>
+</div>
+<script src="update.js"></script>
+</body>
+</html>
