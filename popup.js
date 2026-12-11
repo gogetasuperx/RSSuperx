@@ -44,7 +44,8 @@ const MODE_TITLE = {
 
 let STATE = { feeds: [], items: [], status: {}, seen: {}, rev: {}, lastCheckAt: 0 };
 let SETTINGS = Object.assign({}, DEFAULTS);
-let UPDATE = {};
+let UPDATE = { releases: [] };
+let UPDATE_STATE = "none";
 let activeTab = "inbox";
 let drawerItem = null;
 let undoSnapshot = null;
@@ -137,27 +138,68 @@ function editsActive(url) {
   return SETTINGS.renotifyOnUpdate !== false;
 }
 
-function normalizeTag(tag) {
-  return String(tag || "").trim().replace(/^v/i, "");
+function prettyTag(tag) {
+  const raw = String(tag || "").trim();
+  if (!raw) return "—";
+  return /^v/i.test(raw) ? raw : "v" + raw;
 }
 
-function compareVersions(a, b) {
-  const pa = normalizeTag(a).split("-");
-  const pb = normalizeTag(b).split("-");
-  const na = (pa[0] || "0").split(".").map((n) => parseInt(n, 10) || 0);
-  const nb = (pb[0] || "0").split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(na.length, nb.length); i++) {
-    const d = (na[i] || 0) - (nb[i] || 0);
-    if (d !== 0) return d > 0 ? 1 : -1;
+function parseTag(tag) {
+  const raw = String(tag || "").trim().replace(/^v/i, "").split("+")[0];
+  const dash = raw.indexOf("-");
+  const base = dash >= 0 ? raw.slice(0, dash) : raw;
+  const pre = dash >= 0 ? raw.slice(dash + 1).split(".").filter(Boolean) : [];
+  const nums = base.split(".").map((n) => parseInt(n, 10) || 0);
+  while (nums.length < 3) nums.push(0);
+  return { nums, pre };
+}
+
+function comparePre(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) { const d = Number(x) - Number(y); if (d !== 0) return d > 0 ? 1 : -1; continue; }
+    if (nx) return -1;
+    if (ny) return 1;
+    if (x !== y) return x > y ? 1 : -1;
   }
-  if (pa.length > 1 && pb.length === 1) return -1;
-  if (pa.length === 1 && pb.length > 1) return 1;
-  if (pa.length > 1 && pb.length > 1) return pa[1] > pb[1] ? 1 : pa[1] < pb[1] ? -1 : 0;
   return 0;
 }
 
-function updateAvailable() {
-  return Boolean(UPDATE.tag) && compareVersions(UPDATE.tag, CURRENT_VERSION) > 0;
+function compareTags(a, b) {
+  const A = parseTag(a), B = parseTag(b);
+  for (let i = 0; i < Math.max(A.nums.length, B.nums.length); i++) {
+    const d = (A.nums[i] || 0) - (B.nums[i] || 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  if (!A.pre.length && !B.pre.length) return 0;
+  if (!A.pre.length) return 1;
+  if (!B.pre.length) return -1;
+  return comparePre(A.pre, B.pre);
+}
+
+function sameBase(a, b) {
+  const A = parseTag(a).nums, B = parseTag(b).nums;
+  for (let i = 0; i < Math.max(A.length, B.length); i++) {
+    if ((A[i] || 0) !== (B[i] || 0)) return false;
+  }
+  return true;
+}
+
+function installedRef() {
+  return UPDATE.installedTag || CURRENT_VERSION;
+}
+
+function deriveUpdateState() {
+  if (UPDATE.error && !UPDATE.tag) return "error";
+  if (!UPDATE.tag) return "none";
+  const cmp = compareTags(UPDATE.tag, installedRef());
+  if (cmp > 0) return "newer";
+  if (!UPDATE.installedTag && UPDATE.prerelease && sameBase(UPDATE.tag, CURRENT_VERSION)) return "unknown-build";
+  if (cmp === 0) return "current";
+  return "older";
 }
 
 function relTime(ts) {
@@ -263,32 +305,43 @@ function renderAlertSummary() {
 }
 
 function renderUpdateUi() {
+  UPDATE_STATE = deriveUpdateState();
+
   const banner = $("updateBanner");
   const status = $("updateStatus");
   const hidden = SETTINGS.updateDismissed === UPDATE.tag;
+  const channel = SETTINGS.updateChannel === "stable" ? "stable only" : "incl. pre-releases";
+  const installedLabel = UPDATE.installedTag ? prettyTag(UPDATE.installedTag) : "v" + CURRENT_VERSION;
+  const preCount = (UPDATE.releases || []).filter((r) => r.prerelease).length;
 
-  if (UPDATE.error) {
+  if (UPDATE_STATE === "error") {
     banner.hidden = true;
-    status.textContent = `v${CURRENT_VERSION} · ${UPDATE.error}`;
+    status.textContent = `${installedLabel} · ${UPDATE.error}`;
     return;
   }
 
-  if (updateAvailable()) {
+  if (UPDATE_STATE === "newer" || UPDATE_STATE === "unknown-build") {
     banner.hidden = hidden;
     $("updateBannerText").textContent = "";
     $("updateBannerText").append(
-      "Update ready ",
-      el("b", { text: "v" + normalizeTag(UPDATE.tag) }),
+      UPDATE_STATE === "newer" ? "Update ready " : "Pre-release build ",
+      el("b", { text: prettyTag(UPDATE.tag) }),
       UPDATE.prerelease ? " · pre-release" : ""
     );
-    status.textContent = `v${CURRENT_VERSION} → v${normalizeTag(UPDATE.tag)} available`;
+    status.textContent = UPDATE_STATE === "newer"
+      ? `${installedLabel} → ${prettyTag(UPDATE.tag)} · ${channel}`
+      : `${installedLabel} · same base as ${prettyTag(UPDATE.tag)} — stamp your build in the assistant`;
     return;
   }
 
   banner.hidden = true;
-  status.textContent = UPDATE.tag
-    ? `v${CURRENT_VERSION} · up to date · checked ${relTime(UPDATE.checkedAt)}`
-    : `v${CURRENT_VERSION} · no releases found`;
+  if (!UPDATE.tag) {
+    status.textContent = `${installedLabel} · no releases found · ${channel}`;
+    return;
+  }
+  status.textContent = UPDATE_STATE === "older"
+    ? `${installedLabel} · target ${prettyTag(UPDATE.tag)} is older · ${channel}`
+    : `${installedLabel} · up to date · ${preCount} pre-release(s) seen · checked ${relTime(UPDATE.checkedAt)}`;
 }
 
 /* ------------------------------------------------------------------ rendering */
@@ -835,7 +888,8 @@ async function checkUpdateNow() {
   renderUpdateUi();
 
   if (!result || !result.ok) showToast("Update check failed: " + ((result && result.error) || "unknown error"));
-  else if (updateAvailable()) showToast(`v${normalizeTag(UPDATE.tag)} is available.`);
+  else if (UPDATE_STATE === "newer") showToast(`${prettyTag(UPDATE.tag)} is available.`);
+  else if (UPDATE_STATE === "unknown-build") showToast("Same base version — stamp your installed build in the assistant.");
   else showToast("RSSuperx is up to date.");
 }
 
@@ -846,7 +900,7 @@ async function openAssistant() {
 
 async function exportBackup() {
   try {
-    const { state, settings } = await chrome.storage.local.get(["state", "settings"]);
+    const { state, settings, update } = await chrome.storage.local.get(["state", "settings", "update"]);
     const safe = state || {};
     const feeds = Array.isArray(safe.feeds) ? safe.feeds : [];
     const seen = {};
@@ -859,8 +913,10 @@ async function exportBackup() {
     }
 
     const backup = {
-      app: "RSSuperx", version: 7, exportedAt: new Date().toISOString(),
-      state: { feeds, seen, rev }, settings: settings || {}
+      app: "RSSuperx", version: 8, exportedAt: new Date().toISOString(),
+      state: { feeds, seen, rev },
+      settings: settings || {},
+      installedTag: (update && update.installedTag) || ""
     };
 
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
@@ -912,6 +968,9 @@ async function importBackup(file) {
     });
 
     if (parsed.settings && typeof parsed.settings === "object") await pushSettings(parsed.settings);
+    if (typeof parsed.installedTag === "string" && parsed.installedTag) {
+      await send("SET_INSTALLED_TAG", { tag: parsed.installedTag });
+    }
 
     await send("UPDATE_BADGE");
     await refresh();
@@ -960,7 +1019,7 @@ async function refresh() {
   const { state, settings, update } = await chrome.storage.local.get(["state", "settings", "update"]);
   adoptState(state);
   SETTINGS = Object.assign({}, DEFAULTS, settings || {});
-  UPDATE = update || {};
+  UPDATE = Object.assign({ releases: [] }, update || {});
   applySettings();
   render();
 }
@@ -1131,7 +1190,7 @@ function bind() {
     if (area !== "local") return;
     if (changes.settings) { SETTINGS = Object.assign({}, DEFAULTS, changes.settings.newValue || {}); applySettings(); }
     if (changes.state) adoptState(changes.state.newValue);
-    if (changes.update) UPDATE = changes.update.newValue || {};
+    if (changes.update) UPDATE = Object.assign({ releases: [] }, changes.update.newValue || {});
     queueRender();
   });
 
@@ -1145,7 +1204,7 @@ function bind() {
     await refresh();
 
     const notice = await send("CONSUME_UPDATE_NOTICE");
-    if (notice && notice.version) showToast(`Updated to v${notice.version}. Running the new build.`);
+    if (notice && notice.version) showToast(`Updated to ${prettyTag(notice.version)}. Running the new build.`);
 
     if (!UPDATE.checkedAt) void checkUpdateNow();
   } catch (error) {
