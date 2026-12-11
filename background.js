@@ -1,17 +1,21 @@
 /* RSSuperx — background service worker */
 
 const ALARM_NAME = "rss-check";
+const UPDATE_ALARM = "rssuperx:update";
 
 const DEFAULT_INTERVAL = 5;
 const ALLOWED_INTERVALS = [1, 5, 15, 30, 60];
+const ALLOWED_UPDATE_HOURS = [0, 6, 12, 24];
 
 const MAX_ITEMS = 300;
 const MAX_FETCH_ITEMS = 60;
 const MAX_SEEN = 600;
+const MAX_RELEASES = 12;
 const FETCH_TIMEOUT = 15000;
 const CONCURRENCY = 3;
 
 const EDIT_MODES = ["inherit", "on", "off"];
+const CURRENT_VERSION = chrome.runtime.getManifest().version;
 
 const DEFAULT_SETTINGS = {
   theme: "black",
@@ -25,15 +29,19 @@ const DEFAULT_SETTINGS = {
   relativeTime: true,
   sort: "newest",
   filterFeed: "all",
-  filterKind: "all"
+  filterKind: "all",
+  updateRepo: "gogetasuperx/RSSuperx",
+  updateChannel: "prerelease",
+  updateCheckHours: 12,
+  updateDismissed: ""
 };
 
 const ALLOWED_THEMES = ["black", "dim", "light", "terminal"];
 
 let checking = false;
+let updateChecking = false;
 const iconCache = new Map();
 
-/* All state writes go through one queue so a check can never clobber a click. */
 let lock = Promise.resolve();
 
 function serialize(task) {
@@ -59,17 +67,22 @@ chrome.runtime.onInstalled.addListener(async () => {
   await migrateSeenIfNeeded();
   await mutate((state) => { state.initialized = true; });
   await syncAlarm();
+  await syncUpdateAlarm();
   await updateAction();
+  void checkUpdate();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await syncAlarm();
+  await syncUpdateAlarm();
   await updateAction();
   await checkFeeds();
+  void checkUpdate();
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) await checkFeeds();
+  if (alarm.name === UPDATE_ALARM) await checkUpdate();
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -89,7 +102,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     SET_SETTINGS: () => setSettings(message.patch),
     SET_CHECK_INTERVAL: () => setSettings({ checkIntervalMinutes: message.minutes }),
     RESTORE_STATE: () => restoreState(message.state),
-    RESET_ALL: () => resetAll()
+    RESET_ALL: () => resetAll(),
+
+    GET_UPDATE: async () => {
+      const settings = await getSettings();
+      const info = await getUpdateInfo();
+      return { ok: true, info, current: CURRENT_VERSION, state: updateState(info, settings) };
+    },
+    CHECK_UPDATE: () => checkUpdate(true),
+    SELECT_RELEASE: () => selectReleaseTag(message.tag),
+    SET_INSTALLED_TAG: () => setInstalledTag(message.tag),
+    DISMISS_UPDATE: () => dismissUpdate(message.tag),
+    CONSUME_UPDATE_NOTICE: () => consumeUpdateNotice(),
+    OPEN_UPDATE_PAGE: async () => {
+      await chrome.tabs.create({ url: chrome.runtime.getURL("update.html") });
+      return { ok: true };
+    },
+    RELOAD_EXTENSION: async () => {
+      setTimeout(() => chrome.runtime.reload(), 250);
+      return { ok: true, reloading: true };
+    }
   };
 
   const handler = routes[message.type];
@@ -160,11 +192,15 @@ function sanitizeSettings(raw) {
   const minutes = Number(s.checkIntervalMinutes);
   s.checkIntervalMinutes = ALLOWED_INTERVALS.includes(minutes) ? minutes : DEFAULT_INTERVAL;
 
+  const hours = Number(s.updateCheckHours);
+  s.updateCheckHours = ALLOWED_UPDATE_HOURS.includes(hours) ? hours : 12;
+
   if (!["comfortable", "compact"].includes(s.density)) s.density = "comfortable";
   if (!["tab", "background"].includes(s.openMode)) s.openMode = "tab";
   if (!["discovered", "feed"].includes(s.timeSource)) s.timeSource = "discovered";
   if (!["newest", "oldest", "feed", "title"].includes(s.sort)) s.sort = "newest";
   if (!["all", "new", "edited"].includes(s.filterKind)) s.filterKind = "all";
+  if (!["prerelease", "stable"].includes(s.updateChannel)) s.updateChannel = "prerelease";
 
   s.renotifyOnUpdate = s.renotifyOnUpdate !== false;
   s.confirmDismiss = s.confirmDismiss !== false;
@@ -172,6 +208,11 @@ function sanitizeSettings(raw) {
   s.relativeTime = s.relativeTime !== false;
 
   if (typeof s.filterFeed !== "string") s.filterFeed = "all";
+  if (typeof s.updateDismissed !== "string") s.updateDismissed = "";
+
+  const repo = String(s.updateRepo || "").trim()
+    .replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
+  s.updateRepo = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) ? repo : DEFAULT_SETTINGS.updateRepo;
 
   return s;
 }
@@ -180,7 +221,17 @@ async function setSettings(patch) {
   const current = await getSettings();
   const next = sanitizeSettings(Object.assign({}, current, plainObject(patch)));
   await chrome.storage.local.set({ settings: next });
+
   if (next.checkIntervalMinutes !== current.checkIntervalMinutes) await syncAlarm();
+  if (
+    next.updateCheckHours !== current.updateCheckHours ||
+    next.updateRepo !== current.updateRepo ||
+    next.updateChannel !== current.updateChannel
+  ) {
+    await syncUpdateAlarm();
+    void checkUpdate(true);
+  }
+  await updateAction();
   return { ok: true, settings: next };
 }
 
@@ -192,12 +243,312 @@ async function syncAlarm() {
   });
 }
 
-/* Global default, overridden per feed. */
+async function syncUpdateAlarm() {
+  const settings = await getSettings();
+  if (!settings.updateCheckHours) {
+    await chrome.alarms.clear(UPDATE_ALARM);
+    return;
+  }
+  chrome.alarms.create(UPDATE_ALARM, {
+    periodInMinutes: settings.updateCheckHours * 60,
+    delayInMinutes: 3
+  });
+}
+
 function resolveEditAlerts(feed, settings) {
   const mode = feed && feed.editAlerts;
   if (mode === "on") return true;
   if (mode === "off") return false;
   return settings.renotifyOnUpdate !== false;
+}
+
+/* --------------------------------------------------------- version semantics */
+
+function parseTag(tag) {
+  const raw = String(tag || "").trim().replace(/^v/i, "").split("+")[0];
+  const dash = raw.indexOf("-");
+  const base = dash >= 0 ? raw.slice(0, dash) : raw;
+  const pre = dash >= 0 ? raw.slice(dash + 1).split(".").filter(Boolean) : [];
+  const nums = base.split(".").map((n) => parseInt(n, 10) || 0);
+  while (nums.length < 3) nums.push(0);
+  return { nums, pre, base };
+}
+
+function comparePre(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d > 0 ? 1 : -1;
+      continue;
+    }
+    if (nx) return -1;
+    if (ny) return 1;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+/* Full semver ordering, so beta.10 correctly beats beta.9. */
+function compareTags(a, b) {
+  const A = parseTag(a);
+  const B = parseTag(b);
+  for (let i = 0; i < Math.max(A.nums.length, B.nums.length); i++) {
+    const d = (A.nums[i] || 0) - (B.nums[i] || 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  if (!A.pre.length && !B.pre.length) return 0;
+  if (!A.pre.length) return 1;
+  if (!B.pre.length) return -1;
+  return comparePre(A.pre, B.pre);
+}
+
+function sameBase(a, b) {
+  const A = parseTag(a).nums;
+  const B = parseTag(b).nums;
+  for (let i = 0; i < Math.max(A.length, B.length); i++) {
+    if ((A[i] || 0) !== (B[i] || 0)) return false;
+  }
+  return true;
+}
+
+/* ------------------------------------------------------------ update storage */
+
+function normalizeRelease(raw) {
+  if (!raw || typeof raw !== "object" || !raw.tag) return null;
+  return {
+    tag: String(raw.tag),
+    name: String(raw.name || raw.tag),
+    body: String(raw.body || "").slice(0, 8000),
+    htmlUrl: String(raw.htmlUrl || ""),
+    zipUrl: String(raw.zipUrl || ""),
+    prerelease: Boolean(raw.prerelease),
+    publishedAt: Number(raw.publishedAt) || 0
+  };
+}
+
+async function getUpdateInfo() {
+  const { update } = await chrome.storage.local.get("update");
+  const u = plainObject(update);
+  const releases = Array.isArray(u.releases) ? u.releases.map(normalizeRelease).filter(Boolean) : [];
+
+  return {
+    checkedAt: Number(u.checkedAt) || 0,
+    releases,
+    selectedTag: typeof u.selectedTag === "string" ? u.selectedTag : "",
+    installedTag: typeof u.installedTag === "string" ? u.installedTag : "",
+    tag: typeof u.tag === "string" ? u.tag : "",
+    name: typeof u.name === "string" ? u.name : "",
+    body: typeof u.body === "string" ? u.body : "",
+    htmlUrl: typeof u.htmlUrl === "string" ? u.htmlUrl : "",
+    zipUrl: typeof u.zipUrl === "string" ? u.zipUrl : "",
+    prerelease: Boolean(u.prerelease),
+    publishedAt: Number(u.publishedAt) || 0,
+    error: typeof u.error === "string" ? u.error : "",
+    etag: typeof u.etag === "string" ? u.etag : "",
+    justUpdated: typeof u.justUpdated === "string" ? u.justUpdated : ""
+  };
+}
+
+/* Flatten the chosen release onto the top level so every consumer agrees. */
+function withSelection(info, wantedTag) {
+  const list = Array.isArray(info.releases) ? info.releases : [];
+  const chosen = list.find((r) => r.tag === wantedTag) || list[0] || null;
+
+  return Object.assign({}, info, {
+    selectedTag: chosen ? chosen.tag : "",
+    tag: chosen ? chosen.tag : "",
+    name: chosen ? chosen.name : "",
+    body: chosen ? chosen.body : "",
+    htmlUrl: chosen ? chosen.htmlUrl : "",
+    zipUrl: chosen ? chosen.zipUrl : "",
+    prerelease: chosen ? chosen.prerelease : false,
+    publishedAt: chosen ? chosen.publishedAt : 0
+  });
+}
+
+async function saveUpdateInfo(patch) {
+  const current = await getUpdateInfo();
+  const merged = Object.assign({}, current, patch);
+  const next = Object.assign({}, withSelection(merged, merged.selectedTag), { checkedAt: Date.now() });
+  await chrome.storage.local.set({ update: next });
+  return next;
+}
+
+function installedRef(info) {
+  return info.installedTag || CURRENT_VERSION;
+}
+
+function updateState(info, settings) {
+  if (info.error) return "error";
+  if (!info.tag) return "none";
+
+  const cmp = compareTags(info.tag, installedRef(info));
+  if (cmp > 0) return "newer";
+
+  /* Manifest versions cannot encode -beta.N, so an un-stamped pre-release
+     install is indistinguishable. Surface it instead of hiding it. */
+  if (!info.installedTag && info.prerelease && sameBase(info.tag, CURRENT_VERSION)) {
+    return "unknown-build";
+  }
+  if (cmp === 0) return "current";
+  return "older";
+}
+
+function wantsNotice(info, settings) {
+  const state = updateState(info, settings);
+  if (state !== "newer" && state !== "unknown-build") return false;
+  return settings.updateDismissed !== info.tag;
+}
+
+async function selectReleaseTag(tag) {
+  const info = await getUpdateInfo();
+  if (!info.releases.some((r) => r.tag === tag)) {
+    return { ok: false, error: "That release is not in the fetched list." };
+  }
+  const next = await saveUpdateInfo({ selectedTag: tag });
+  await updateAction();
+  const settings = await getSettings();
+  return { ok: true, info: next, state: updateState(next, settings) };
+}
+
+async function setInstalledTag(tag) {
+  const value = String(tag || "").trim();
+  const next = await saveUpdateInfo({ installedTag: value });
+  await updateAction();
+  const settings = await getSettings();
+  return { ok: true, info: next, state: updateState(next, settings) };
+}
+
+async function dismissUpdate(tag) {
+  const settings = await getSettings();
+  await chrome.storage.local.set({
+    settings: sanitizeSettings(Object.assign({}, settings, { updateDismissed: String(tag || "") }))
+  });
+  await updateAction();
+  return { ok: true };
+}
+
+async function consumeUpdateNotice() {
+  const info = await getUpdateInfo();
+  if (!info.justUpdated) return { ok: true, version: "" };
+  await chrome.storage.local.set({ update: Object.assign({}, info, { justUpdated: "" }) });
+  return { ok: true, version: info.justUpdated };
+}
+
+async function checkUpdate(force) {
+  if (updateChecking) return { ok: true, skipped: true };
+  updateChecking = true;
+
+  try {
+    const settings = await getSettings();
+    const info = await getUpdateInfo();
+    const endpoint = `https://api.github.com/repos/${settings.updateRepo}/releases?per_page=30`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
+
+    let response;
+    try {
+      const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+      if (!force && info.etag) headers["If-None-Match"] = info.etag;
+      response = await fetch(endpoint, { cache: "no-store", signal: controller.signal, headers });
+    } catch (error) {
+      const message = error && error.name === "AbortError" ? "Timed out" : "Network error";
+      const saved = await saveUpdateInfo({ error: message });
+      return { ok: false, error: message, info: saved, current: CURRENT_VERSION };
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (response.status === 304) {
+      const saved = await saveUpdateInfo({ error: "" });
+      await updateAction();
+      return { ok: true, unchanged: true, info: saved, current: CURRENT_VERSION, state: updateState(saved, settings) };
+    }
+
+    const failures = {
+      404: "Repository not found or private",
+      403: "GitHub rate limit reached — try later",
+      429: "GitHub rate limit reached — try later"
+    };
+    if (failures[response.status]) {
+      const saved = await saveUpdateInfo({ error: failures[response.status] });
+      return { ok: false, error: saved.error, info: saved, current: CURRENT_VERSION };
+    }
+    if (!response.ok) {
+      const saved = await saveUpdateInfo({ error: `GitHub HTTP ${response.status}` });
+      return { ok: false, error: saved.error, info: saved, current: CURRENT_VERSION };
+    }
+
+    const etag = response.headers.get("etag") || "";
+    const list = await response.json();
+
+    if (!Array.isArray(list)) {
+      const saved = await saveUpdateInfo({ error: "Unexpected GitHub response" });
+      return { ok: false, error: saved.error, info: saved, current: CURRENT_VERSION };
+    }
+
+    /* /releases/latest skips pre-releases entirely, so read the list and filter. */
+    const candidates = list
+      .filter((r) => r && !r.draft && r.tag_name)
+      .filter((r) => (settings.updateChannel === "stable" ? !r.prerelease : true))
+      .sort((a, b) => {
+        const byVersion = compareTags(b.tag_name, a.tag_name);
+        if (byVersion !== 0) return byVersion;
+        return new Date(b.published_at || b.created_at || 0) - new Date(a.published_at || a.created_at || 0);
+      })
+      .slice(0, MAX_RELEASES)
+      .map((r) => ({
+        tag: String(r.tag_name),
+        name: String(r.name || r.tag_name),
+        body: String(r.body || "").slice(0, 8000),
+        htmlUrl: String(r.html_url || `https://github.com/${settings.updateRepo}/releases/tag/${encodeURIComponent(r.tag_name)}`),
+        zipUrl: String(r.zipball_url || `https://api.github.com/repos/${settings.updateRepo}/zipball/${encodeURIComponent(r.tag_name)}`),
+        prerelease: Boolean(r.prerelease),
+        publishedAt: Date.parse(r.published_at || r.created_at || "") || 0
+      }));
+
+    if (!candidates.length) {
+      const saved = await saveUpdateInfo({
+        error: settings.updateChannel === "stable" ? "No stable releases published" : "No releases published",
+        releases: [],
+        selectedTag: "",
+        etag
+      });
+      await updateAction();
+      return { ok: true, info: saved, current: CURRENT_VERSION, state: updateState(saved, settings) };
+    }
+
+    const keep = candidates.some((r) => r.tag === info.selectedTag) ? info.selectedTag : candidates[0].tag;
+
+    const saved = await saveUpdateInfo({
+      error: "",
+      releases: candidates,
+      selectedTag: keep,
+      etag
+    });
+
+    await updateAction();
+    return {
+      ok: true,
+      info: saved,
+      current: CURRENT_VERSION,
+      state: updateState(saved, settings),
+      available: wantsNotice(saved, settings)
+    };
+  } catch (error) {
+    const message = (error && error.message) || String(error);
+    const saved = await saveUpdateInfo({ error: message });
+    return { ok: false, error: message, info: saved, current: CURRENT_VERSION };
+  } finally {
+    updateChecking = false;
+  }
 }
 
 /* --------------------------------------------------------------- migration */
@@ -466,17 +817,13 @@ async function checkFeeds() {
     });
     await Promise.all(workers);
 
-    let added = 0;
-    let updated = 0;
-    let suppressed = 0;
-    let errors = 0;
+    let added = 0, updated = 0, suppressed = 0, errors = 0;
 
     await mutate((state) => {
       for (const result of results) {
         const url = result.url;
 
         if (result.status === 304) { setStatus(state, url, true, "OK"); continue; }
-
         if (!result.ok) {
           setStatus(state, url, false, result.message || "Could not fetch feed");
           errors += 1;
@@ -525,10 +872,7 @@ function applyItems(state, url, parsed, renotify) {
 
   const seen = new Set(state.seen[url]);
   const rev = state.rev[url];
-  let added = 0;
-  let updated = 0;
-  let suppressed = 0;
-  let seenChanged = false;
+  let added = 0, updated = 0, suppressed = 0, seenChanged = false;
 
   for (const item of parsed) {
     const id = identity(item);
@@ -548,7 +892,6 @@ function applyItems(state, url, parsed, renotify) {
       continue;
     }
 
-    /* Already seen but never fingerprinted: adopt silently, no alert storm. */
     if (previous === undefined) { rev[id] = hash; continue; }
     if (previous === hash) continue;
 
@@ -599,8 +942,7 @@ function setStatus(state, url, ok, message) {
   const changed = current.ok !== ok || current.message !== message;
 
   state.status[url] = {
-    ok,
-    message,
+    ok, message,
     lastChecked: Date.now(),
     lastSuccess: ok ? Date.now() : Number(current.lastSuccess) || 0
   };
@@ -611,29 +953,38 @@ function setStatus(state, url, ok, message) {
 
 async function updateAction() {
   let unread = 0;
+  let upgrade = false;
+
   try {
     const state = await getState();
     unread = state.items.filter((i) => !i.read).length;
-  } catch (error) {
-    unread = 0;
-  }
+  } catch (error) { unread = 0; }
 
-  const text = unread > 0 ? (unread > 99 ? "99+" : String(unread)) : "";
+  try {
+    const settings = await getSettings();
+    const info = await getUpdateInfo();
+    upgrade = wantsNotice(info, settings);
+  } catch (error) { upgrade = false; }
+
+  const text = unread > 0 ? (unread > 99 ? "99+" : String(unread)) : upgrade ? "↑" : "";
 
   try {
     await chrome.action.setBadgeText({ text });
     if (text) {
-      await chrome.action.setBadgeBackgroundColor({ color: "#FF3D6E" });
-      if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: "#FFF7EE" });
+      await chrome.action.setBadgeBackgroundColor({ color: unread > 0 ? "#FF3D6E" : "#22D3EE" });
+      if (chrome.action.setBadgeTextColor) {
+        await chrome.action.setBadgeTextColor({ color: unread > 0 ? "#FFF7EE" : "#04202A" });
+      }
     }
-    await chrome.action.setTitle({
-      title: unread > 0 ? `RSSuperx — ${unread} new signal${unread === 1 ? "" : "s"}` : "RSSuperx — all clear"
-    });
+    const parts = [];
+    if (unread > 0) parts.push(`${unread} new signal${unread === 1 ? "" : "s"}`);
+    if (upgrade) parts.push("update available");
+    await chrome.action.setTitle({ title: parts.length ? "RSSuperx — " + parts.join(" · ") : "RSSuperx — all clear" });
   } catch (error) { /* badge is non-critical */ }
 
   try {
     if (typeof OffscreenCanvas === "undefined") return;
-    const live = unread > 0;
+    const live = unread > 0 || upgrade;
     if (!iconCache.has(live)) iconCache.set(live, buildIconSet(live));
     await chrome.action.setIcon({ imageData: iconCache.get(live) });
   } catch (error) { /* Chrome falls back to the default mark */ }
@@ -691,8 +1042,7 @@ function drawIcon(size, live) {
   ctx.strokeStyle = live ? "rgba(255,255,255,0.30)" : "rgba(255,154,31,0.48)";
   ctx.stroke();
 
-  const cx = 42 * s;
-  const cy = 86 * s;
+  const cx = 42 * s, cy = 86 * s;
   const ink = live ? "#FFF7EE" : "#FF9A1F";
 
   ctx.strokeStyle = ink;
@@ -746,11 +1096,7 @@ function normalizeLink(raw) {
 }
 
 function hostnameFromUrl(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
 }
 
 function cleanName(value) {
@@ -766,11 +1112,8 @@ function identity(item) {
 
 function revision(item) {
   const basis = [
-    item.title || "",
-    item.link || "",
-    item.guid || "",
-    item.summary || "",
-    String(item.publishedAt || 0)
+    item.title || "", item.link || "", item.guid || "",
+    item.summary || "", String(item.publishedAt || 0)
   ].join("\u0001");
 
   let h1 = 0x811c9dc5;
@@ -798,11 +1141,7 @@ function stripCdata(value) {
 
 function safeChar(code) {
   if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return "";
-  try {
-    return String.fromCodePoint(code);
-  } catch {
-    return "";
-  }
+  try { return String.fromCodePoint(code); } catch { return ""; }
 }
 
 function decodeEntities(text) {
@@ -864,10 +1203,8 @@ function parseItems(xml) {
 
   return blocks.map((block) => {
     const dateRaw =
-      tagValue(block, "pubDate") ||
-      tagValue(block, "published") ||
-      tagValue(block, "updated") ||
-      tagValue(block, "dc:date");
+      tagValue(block, "pubDate") || tagValue(block, "published") ||
+      tagValue(block, "updated") || tagValue(block, "dc:date");
     const parsedDate = dateRaw ? Date.parse(dateRaw) : NaN;
 
     return {
@@ -875,10 +1212,8 @@ function parseItems(xml) {
       link: extractLink(block),
       guid: tagValue(block, "guid") || tagValue(block, "id"),
       summary:
-        tagValue(block, "description") ||
-        tagValue(block, "summary") ||
-        tagValue(block, "content:encoded") ||
-        tagValue(block, "content"),
+        tagValue(block, "description") || tagValue(block, "summary") ||
+        tagValue(block, "content:encoded") || tagValue(block, "content"),
       publishedAt: Number.isFinite(parsedDate) ? parsedDate : 0
     };
   });
