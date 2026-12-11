@@ -3,7 +3,9 @@
 const MAX_SEEN = 600;
 const THEMES = ["black", "dim", "light", "terminal"];
 const INTERVALS = [1, 5, 15, 30, 60];
+const UPDATE_HOURS = [0, 6, 12, 24];
 const EDIT_MODES = ["inherit", "on", "off"];
+const CURRENT_VERSION = chrome.runtime.getManifest().version;
 
 const DEFAULTS = {
   theme: "black",
@@ -17,7 +19,11 @@ const DEFAULTS = {
   relativeTime: true,
   sort: "newest",
   filterFeed: "all",
-  filterKind: "all"
+  filterKind: "all",
+  updateRepo: "gogetasuperx/RSSuperx",
+  updateChannel: "prerelease",
+  updateCheckHours: 12,
+  updateDismissed: ""
 };
 
 const ICONS = {
@@ -38,6 +44,7 @@ const MODE_TITLE = {
 
 let STATE = { feeds: [], items: [], status: {}, seen: {}, rev: {}, lastCheckAt: 0 };
 let SETTINGS = Object.assign({}, DEFAULTS);
+let UPDATE = {};
 let activeTab = "inbox";
 let drawerItem = null;
 let undoSnapshot = null;
@@ -67,7 +74,6 @@ function el(tag, attrs, ...kids) {
   return node;
 }
 
-/* Literal, developer-authored markup only — never feed data. */
 function icon(key) {
   const holder = document.createElement("span");
   holder.className = "ico";
@@ -107,11 +113,7 @@ function safeUrl(value) {
 }
 
 function hostOf(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }
 
 function feedOf(url) {
@@ -133,6 +135,29 @@ function editsActive(url) {
   if (mode === "on") return true;
   if (mode === "off") return false;
   return SETTINGS.renotifyOnUpdate !== false;
+}
+
+function normalizeTag(tag) {
+  return String(tag || "").trim().replace(/^v/i, "");
+}
+
+function compareVersions(a, b) {
+  const pa = normalizeTag(a).split("-");
+  const pb = normalizeTag(b).split("-");
+  const na = (pa[0] || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const nb = (pb[0] || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(na.length, nb.length); i++) {
+    const d = (na[i] || 0) - (nb[i] || 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  if (pa.length > 1 && pb.length === 1) return -1;
+  if (pa.length === 1 && pb.length > 1) return 1;
+  if (pa.length > 1 && pb.length > 1) return pa[1] > pb[1] ? 1 : pa[1] < pb[1] ? -1 : 0;
+  return 0;
+}
+
+function updateAvailable() {
+  return Boolean(UPDATE.tag) && compareVersions(UPDATE.tag, CURRENT_VERSION) > 0;
 }
 
 function relTime(ts) {
@@ -200,6 +225,13 @@ function applySettings() {
   $("tglRelative").checked = SETTINGS.relativeTime !== false;
   $("sortSelect").value = ["newest", "oldest", "feed", "title"].includes(SETTINGS.sort) ? SETTINGS.sort : "newest";
   $("kindFilter").value = ["all", "new", "edited"].includes(SETTINGS.filterKind) ? SETTINGS.filterKind : "all";
+
+  const repoInput = $("updateRepoInput");
+  if (document.activeElement !== repoInput) repoInput.value = SETTINGS.updateRepo || DEFAULTS.updateRepo;
+  $("updateChannelSelect").value = SETTINGS.updateChannel === "stable" ? "stable" : "prerelease";
+  $("updateHoursSelect").value = String(
+    UPDATE_HOURS.includes(Number(SETTINGS.updateCheckHours)) ? Number(SETTINGS.updateCheckHours) : 12
+  );
 }
 
 async function pushSettings(patch) {
@@ -208,6 +240,7 @@ async function pushSettings(patch) {
   queueRender();
   const result = await send("SET_SETTINGS", { patch });
   if (!result.ok) report("Settings: " + result.error);
+  else if (result.settings) { SETTINGS = result.settings; applySettings(); }
 }
 
 function renderAlertSummary() {
@@ -229,6 +262,35 @@ function renderAlertSummary() {
   $("btnMuteAllEdits").disabled = STATE.feeds.length === 0;
 }
 
+function renderUpdateUi() {
+  const banner = $("updateBanner");
+  const status = $("updateStatus");
+  const hidden = SETTINGS.updateDismissed === UPDATE.tag;
+
+  if (UPDATE.error) {
+    banner.hidden = true;
+    status.textContent = `v${CURRENT_VERSION} · ${UPDATE.error}`;
+    return;
+  }
+
+  if (updateAvailable()) {
+    banner.hidden = hidden;
+    $("updateBannerText").textContent = "";
+    $("updateBannerText").append(
+      "Update ready ",
+      el("b", { text: "v" + normalizeTag(UPDATE.tag) }),
+      UPDATE.prerelease ? " · pre-release" : ""
+    );
+    status.textContent = `v${CURRENT_VERSION} → v${normalizeTag(UPDATE.tag)} available`;
+    return;
+  }
+
+  banner.hidden = true;
+  status.textContent = UPDATE.tag
+    ? `v${CURRENT_VERSION} · up to date · checked ${relTime(UPDATE.checkedAt)}`
+    : `v${CURRENT_VERSION} · no releases found`;
+}
+
 /* ------------------------------------------------------------------ rendering */
 
 function queueRender() {
@@ -237,7 +299,7 @@ function queueRender() {
   requestAnimationFrame(() => {
     renderQueued = false;
     const active = document.activeElement;
-    if (active && active.classList && active.classList.contains("feed-name-input")) {
+    if (active && active.classList && (active.classList.contains("feed-name-input") || active.id === "updateRepoInput")) {
       renderDeferred = true;
       return;
     }
@@ -257,6 +319,7 @@ function render() {
   renderFeeds();
   renderCounts();
   renderAlertSummary();
+  renderUpdateUi();
   renderStats();
   renderFooter();
 }
@@ -292,19 +355,19 @@ function emptyBlock(kind) {
   wave.innerHTML = ICONS.wave;
 
   if (kind === "nofeeds") {
-    return el(
-      "div",
-      { class: "empty" },
-      wave,
+    return el("div", { class: "empty" }, wave,
       el("h4", { text: "No signals yet" }),
       el("p", { text: "Add an RSS or Atom feed URL and RSSuperx will watch it for you." }),
-      el("button", { class: "btn primary", id: "emptyAdd", text: "Add your first feed" })
-    );
+      el("button", { class: "btn primary", id: "emptyAdd", text: "Add your first feed" }));
   }
   if (kind === "nomatch") {
-    return el("div", { class: "empty" }, wave, el("h4", { text: "No matches" }), el("p", { text: "Try a different search term, feed or kind filter." }));
+    return el("div", { class: "empty" }, wave,
+      el("h4", { text: "No matches" }),
+      el("p", { text: "Try a different search term, feed or kind filter." }));
   }
-  return el("div", { class: "empty" }, wave, el("h4", { text: "All clear" }), el("p", { text: "Nothing new right now. Fresh items and edits will land here automatically." }));
+  return el("div", { class: "empty" }, wave,
+    el("h4", { text: "All clear" }),
+    el("p", { text: "Nothing new right now. Fresh items and edits will land here automatically." }));
 }
 
 function buildCard(item, index) {
@@ -317,11 +380,8 @@ function buildCard(item, index) {
   row.style.animationDelay = Math.min(index * 14, 180) + "ms";
 
   const hit = el("a", {
-    class: "hit",
-    href: target || "#",
-    "data-act": "open",
-    title: timeTooltip(item),
-    "aria-label": "Open: " + (item.title || "Untitled item")
+    class: "hit", href: target || "#", "data-act": "open",
+    title: timeTooltip(item), "aria-label": "Open: " + (item.title || "Untitled item")
   });
 
   const head = el("div", { class: "head" });
@@ -344,10 +404,8 @@ function buildCard(item, index) {
   const buttons = [];
   if (isUpdate) {
     buttons.push(el("button", {
-      class: "mini mute",
-      "data-act": "mute-edits",
-      title: "Stop edit alerts for " + source,
-      "aria-label": "Stop edit alerts for " + source
+      class: "mini mute", "data-act": "mute-edits",
+      title: "Stop edit alerts for " + source, "aria-label": "Stop edit alerts for " + source
     }, icon("bellOff")));
   }
   buttons.push(el("button", { class: "mini", "data-act": "info", title: "Full summary & exact timestamps", "aria-label": "Details" }, icon("info")));
@@ -380,12 +438,10 @@ function renderInbox() {
   if (kind === "new") items = items.filter((i) => i.kind !== "update");
   if (kind === "edited") items = items.filter((i) => i.kind === "update");
   if (query) {
-    items = items.filter(
-      (i) =>
-        (i.title || "").toLowerCase().includes(query) ||
-        feedName(i.feedUrl).toLowerCase().includes(query) ||
-        (i.summary || "").toLowerCase().includes(query)
-    );
+    items = items.filter((i) =>
+      (i.title || "").toLowerCase().includes(query) ||
+      feedName(i.feedUrl).toLowerCase().includes(query) ||
+      (i.summary || "").toLowerCase().includes(query));
   }
 
   const sort = $("sortSelect").value;
@@ -411,12 +467,7 @@ function renderInbox() {
     const filtered = query || filter !== "all" || kind !== "all";
     emptyHost.append(emptyBlock(!STATE.feeds.length ? "nofeeds" : filtered ? "nomatch" : "clear"));
     const addBtn = $("emptyAdd");
-    if (addBtn) {
-      addBtn.addEventListener("click", () => {
-        switchTab("feeds");
-        $("feedUrl").focus();
-      });
-    }
+    if (addBtn) addBtn.addEventListener("click", () => { switchTab("feeds"); $("feedUrl").focus(); });
     return;
   }
 
@@ -430,8 +481,7 @@ function renderInbox() {
 function buildFeedCard(feed, index, counts) {
   const status = STATE.status[feed.url] || {};
   const dotClass = status.ok === true ? "ok" : status.ok === false ? "bad" : "";
-  const tip =
-    (status.message || "Not checked yet") +
+  const tip = (status.message || "Not checked yet") +
     (status.lastChecked ? "\nLast checked: " + new Date(status.lastChecked).toLocaleString() : "");
 
   const mode = editModeOf(feed.url);
@@ -439,39 +489,26 @@ function buildFeedCard(feed, index, counts) {
   const newCount = counts.new[feed.url] || 0;
   const editCount = counts.edit[feed.url] || 0;
 
-  const row = el("li", {
-    class: "feed" + (mode === "off" ? " muted-edits" : ""),
-    "data-url": feed.url
-  });
+  const row = el("li", { class: "feed" + (mode === "off" ? " muted-edits" : ""), "data-url": feed.url });
   row.style.animationDelay = Math.min(index * 12, 160) + "ms";
 
-  const top = el(
-    "div",
-    { class: "feed-top" },
+  const top = el("div", { class: "feed-top" },
     el("span", { class: "dot " + dotClass, title: tip }),
-    el(
-      "div",
-      { class: "stack" },
+    el("div", { class: "stack" },
       el("input", {
-        class: "feed-name-input",
-        type: "text",
-        value: feed.name || "",
-        placeholder: hostOf(feed.url),
-        "aria-label": "Feed name"
+        class: "feed-name-input", type: "text", value: feed.name || "",
+        placeholder: hostOf(feed.url), "aria-label": "Feed name"
       }),
-      el("span", { class: "url", title: feed.url, text: feed.url })
-    )
-  );
+      el("span", { class: "url", title: feed.url, text: feed.url })));
 
-  const seg = el("div", { class: "seg", "data-mode": mode, role: "group", "aria-label": "Edit alerts for " + (feed.name || hostOf(feed.url)) });
+  const seg = el("div", {
+    class: "seg", "data-mode": mode, role: "group",
+    "aria-label": "Edit alerts for " + (feed.name || hostOf(feed.url))
+  });
   for (const value of EDIT_MODES) {
     seg.append(el("button", {
-      class: "seg-btn",
-      "data-act": "edit-mode",
-      "data-mode": value,
-      "aria-pressed": String(mode === value),
-      title: MODE_TITLE[value],
-      text: MODE_LABEL[value]
+      class: "seg-btn", "data-act": "edit-mode", "data-mode": value,
+      "aria-pressed": String(mode === value), title: MODE_TITLE[value], text: MODE_LABEL[value]
     }));
   }
 
@@ -480,23 +517,15 @@ function buildFeedCard(feed, index, counts) {
     title: active ? "Edit alerts are active for this feed" : "Edit alerts are silenced for this feed"
   }, icon(active ? "bell" : "bellOff"));
 
-  const bottom = el(
-    "div",
-    { class: "feed-bottom" },
+  const bottom = el("div", { class: "feed-bottom" },
     el("span", { class: "tag " + (newCount ? "new" : "zero"), text: newCount + " new" }),
     el("span", {
       class: "tag " + (editCount ? "edit" : "zero") + (active ? "" : " off"),
       title: active ? editCount + " edited items waiting" : "Edit alerts silenced — edits are still tracked",
       text: editCount + " edited"
     }),
-    el(
-      "div",
-      { class: "feed-tools" },
-      bell,
-      seg,
-      el("button", { class: "btn tiny", "data-act": "remove", text: "Remove" })
-    )
-  );
+    el("div", { class: "feed-tools" }, bell, seg,
+      el("button", { class: "btn tiny", "data-act": "remove", text: "Remove" })));
 
   row.append(top, bottom);
   return row;
@@ -514,9 +543,7 @@ function renderFeeds() {
   }
 
   let feeds = STATE.feeds.slice();
-  if (query) {
-    feeds = feeds.filter((f) => (f.name || "").toLowerCase().includes(query) || f.url.toLowerCase().includes(query));
-  }
+  if (query) feeds = feeds.filter((f) => (f.name || "").toLowerCase().includes(query) || f.url.toLowerCase().includes(query));
 
   list.textContent = "";
   emptyHost.textContent = "";
@@ -524,14 +551,9 @@ function renderFeeds() {
 
   if (!feeds.length) {
     emptyHost.hidden = false;
-    emptyHost.append(
-      el(
-        "div",
-        { class: "empty" },
-        el("h4", { text: STATE.feeds.length ? "No feeds match" : "Your library is empty" }),
-        el("p", { text: STATE.feeds.length ? "Clear the filter to see every subscription." : "Paste a feed URL above. Leave the name blank and RSSuperx reads the feed title for you." })
-      )
-    );
+    emptyHost.append(el("div", { class: "empty" },
+      el("h4", { text: STATE.feeds.length ? "No feeds match" : "Your library is empty" }),
+      el("p", { text: STATE.feeds.length ? "Clear the filter to see every subscription." : "Paste a feed URL above. Leave the name blank and RSSuperx reads the feed title for you." })));
     return;
   }
 
@@ -568,18 +590,12 @@ function renderFooter() {
     : "No feeds subscribed";
 
   const interval = Number(SETTINGS.checkIntervalMinutes) || 5;
-  if (!STATE.feeds.length || !STATE.lastCheckAt) {
-    $("nextCheck").textContent = "idle";
-    return;
-  }
+  if (!STATE.feeds.length || !STATE.lastCheckAt) { $("nextCheck").textContent = "idle"; return; }
   const remaining = STATE.lastCheckAt + interval * 60000 - Date.now();
-  if (remaining <= 0) {
-    $("nextCheck").textContent = "due now";
-  } else {
-    const m = Math.floor(remaining / 60000);
-    const s = Math.floor((remaining % 60000) / 1000);
-    $("nextCheck").textContent = `next in ${m}:${String(s).padStart(2, "0")}`;
-  }
+  if (remaining <= 0) { $("nextCheck").textContent = "due now"; return; }
+  const m = Math.floor(remaining / 60000);
+  const s = Math.floor((remaining % 60000) / 1000);
+  $("nextCheck").textContent = `next in ${m}:${String(s).padStart(2, "0")}`;
 }
 
 /* -------------------------------------------------------------------- tabs */
@@ -619,9 +635,7 @@ function confirmDialog(title, body, okLabel, danger) {
     const onOk = () => finish(true);
     const onCancel = () => finish(false);
     const onBackdrop = (e) => { if (e.target === layer) finish(false); };
-    const onKey = (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); finish(false); }
-    };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); finish(false); } };
 
     ok.addEventListener("click", onOk);
     cancel.addEventListener("click", onCancel);
@@ -693,7 +707,6 @@ async function openItem(item) {
     report("Blocked a non-http link from this feed: " + String(item.link || "").slice(0, 120));
     return;
   }
-
   await send("MARK_READ", { id: item.id });
   try {
     await chrome.tabs.create({ url: target, active: SETTINGS.openMode !== "background" });
@@ -718,12 +731,8 @@ async function dismissItem(item) {
 async function setEditMode(url, mode) {
   const before = await snapshot();
   const result = await send("SET_FEED_EDIT_ALERTS", { url, mode });
-  if (!result.ok) {
-    report("Edit alerts: " + (result.error || "unknown error"));
-    return;
-  }
+  if (!result.ok) { report("Edit alerts: " + (result.error || "unknown error")); return; }
   await refresh();
-
   const name = feedName(url);
   const message =
     mode === "off" ? `Edit alerts muted for ${name}.` :
@@ -737,15 +746,11 @@ async function muteAllEdits() {
   const ok = await confirmDialog(
     "Mute edit alerts everywhere?",
     `All ${STATE.feeds.length} feed${STATE.feeds.length === 1 ? "" : "s"} will be set to Off. New items still arrive normally, and edits keep being tracked silently.`,
-    "Mute all",
-    true
-  );
+    "Mute all", true);
   if (!ok) return;
 
   const before = await snapshot();
-  for (const feed of STATE.feeds) {
-    await send("SET_FEED_EDIT_ALERTS", { url: feed.url, mode: "off" });
-  }
+  for (const feed of STATE.feeds) await send("SET_FEED_EDIT_ALERTS", { url: feed.url, mode: "off" });
   await refresh();
   showToast("Edit alerts muted on every feed.", before);
 }
@@ -757,8 +762,7 @@ async function dismissAll() {
     const ok = await confirmDialog(
       "Dismiss all new items?",
       `${count} item${count === 1 ? "" : "s"} will be marked as read. They stay in your seen history, so they will not come back unless the feed edits them.`,
-      "Dismiss all"
-    );
+      "Dismiss all");
     if (!ok) return;
   }
   const before = await snapshot();
@@ -775,11 +779,7 @@ async function addFeed() {
   const url = urlInput.value.trim();
 
   errorBox.textContent = "";
-  if (!url) {
-    errorBox.textContent = "Paste a feed URL first.";
-    urlInput.focus();
-    return;
-  }
+  if (!url) { errorBox.textContent = "Paste a feed URL first."; urlInput.focus(); return; }
 
   button.disabled = true;
   button.textContent = "Adding…";
@@ -787,10 +787,7 @@ async function addFeed() {
   button.disabled = false;
   button.textContent = "Add";
 
-  if (!result.ok) {
-    errorBox.textContent = result.error || "Could not add this feed.";
-    return;
-  }
+  if (!result.ok) { errorBox.textContent = result.error || "Could not add this feed."; return; }
 
   urlInput.value = "";
   nameInput.value = "";
@@ -826,6 +823,27 @@ async function checkNow(button) {
   }
 }
 
+async function checkUpdateNow() {
+  const button = $("btnCheckUpdate");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  const result = await send("CHECK_UPDATE");
+  button.disabled = false;
+  button.textContent = "Check";
+
+  if (result && result.info) UPDATE = result.info;
+  renderUpdateUi();
+
+  if (!result || !result.ok) showToast("Update check failed: " + ((result && result.error) || "unknown error"));
+  else if (updateAvailable()) showToast(`v${normalizeTag(UPDATE.tag)} is available.`);
+  else showToast("RSSuperx is up to date.");
+}
+
+async function openAssistant() {
+  await send("OPEN_UPDATE_PAGE");
+  window.close();
+}
+
 async function exportBackup() {
   try {
     const { state, settings } = await chrome.storage.local.get(["state", "settings"]);
@@ -841,11 +859,8 @@ async function exportBackup() {
     }
 
     const backup = {
-      app: "RSSuperx",
-      version: 6,
-      exportedAt: new Date().toISOString(),
-      state: { feeds, seen, rev },
-      settings: settings || {}
+      app: "RSSuperx", version: 7, exportedAt: new Date().toISOString(),
+      state: { feeds, seen, rev }, settings: settings || {}
     };
 
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
@@ -880,15 +895,12 @@ async function importBackup(file) {
     const ok = await confirmDialog(
       "Replace your library?",
       `${feeds.length} feed${feeds.length === 1 ? "" : "s"} will be imported. Your current feeds and seen history will be replaced. You can undo right after.`,
-      "Import",
-      true
-    );
+      "Import", true);
     if (!ok) return;
 
     const before = await snapshot();
     const seen = {};
     const rev = {};
-
     for (const feed of feeds) {
       const list = source.seen && Array.isArray(source.seen[feed.url]) ? source.seen[feed.url] : [];
       seen[feed.url] = list.slice(-MAX_SEEN);
@@ -899,9 +911,7 @@ async function importBackup(file) {
       state: { initialized: true, feeds, items: [], seen, rev, status: {}, meta: {}, lastCheckAt: 0 }
     });
 
-    if (parsed.settings && typeof parsed.settings === "object") {
-      await pushSettings(parsed.settings);
-    }
+    if (parsed.settings && typeof parsed.settings === "object") await pushSettings(parsed.settings);
 
     await send("UPDATE_BADGE");
     await refresh();
@@ -915,9 +925,7 @@ async function resetEverything() {
   const ok = await confirmDialog(
     "Reset everything?",
     "All feeds, new items, seen history and edit fingerprints will be erased. Your appearance settings stay. You can undo right after.",
-    "Reset",
-    true
-  );
+    "Reset", true);
   if (!ok) return;
   const before = await snapshot();
   await send("RESET_ALL");
@@ -949,9 +957,10 @@ function adoptState(raw) {
 }
 
 async function refresh() {
-  const { state, settings } = await chrome.storage.local.get(["state", "settings"]);
+  const { state, settings, update } = await chrome.storage.local.get(["state", "settings", "update"]);
   adoptState(state);
   SETTINGS = Object.assign({}, DEFAULTS, settings || {});
+  UPDATE = update || {};
   applySettings();
   render();
 }
@@ -990,6 +999,20 @@ function bind() {
   $("btnReset").addEventListener("click", resetEverything);
   $("btnUndo").addEventListener("click", undo);
 
+  $("btnUpdateOpen").addEventListener("click", openAssistant);
+  $("btnOpenAssistant").addEventListener("click", openAssistant);
+  $("btnCheckUpdate").addEventListener("click", checkUpdateNow);
+  $("btnUpdateDismiss").addEventListener("click", async () => {
+    await send("DISMISS_UPDATE", { tag: UPDATE.tag || "" });
+    await refresh();
+    showToast("Hidden until the next release.");
+  });
+
+  $("updateRepoInput").addEventListener("change", (e) => pushSettings({ updateRepo: e.target.value.trim() }));
+  $("updateRepoInput").addEventListener("blur", flushDeferred);
+  $("updateChannelSelect").addEventListener("change", (e) => pushSettings({ updateChannel: e.target.value }));
+  $("updateHoursSelect").addEventListener("change", (e) => pushSettings({ updateCheckHours: Number(e.target.value) }));
+
   $("searchInput").addEventListener("input", queueRender);
   $("feedSearch").addEventListener("input", queueRender);
   $("feedFilter").addEventListener("change", (e) => pushSettings({ filterFeed: e.target.value }));
@@ -1011,19 +1034,14 @@ function bind() {
     if (!trigger) return;
     const item = itemFromEvent(event);
     if (!item) return;
-
     const action = trigger.dataset.act;
 
     if (action === "open") {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-        await clearInBackground(item);
-        return;
-      }
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { await clearInBackground(item); return; }
       event.preventDefault();
       await openItem(item);
       return;
     }
-
     event.preventDefault();
     if (action === "dismiss") await dismissItem(item);
     else if (action === "info") openDrawer(item);
@@ -1039,8 +1057,7 @@ function bind() {
 
   $("itemList").addEventListener("keydown", async (event) => {
     if (event.key !== " " && event.key !== "Spacebar") return;
-    const hit = event.target.closest('a[data-act="open"]');
-    if (!hit) return;
+    if (!event.target.closest('a[data-act="open"]')) return;
     event.preventDefault();
     const item = itemFromEvent(event);
     if (item) await openItem(item);
@@ -1050,11 +1067,7 @@ function bind() {
     const trigger = event.target.closest("[data-act]");
     if (!trigger) return;
     const url = trigger.closest(".feed").dataset.url;
-
-    if (trigger.dataset.act === "remove") {
-      await removeFeed(url);
-      return;
-    }
+    if (trigger.dataset.act === "remove") { await removeFeed(url); return; }
     if (trigger.dataset.act === "edit-mode") {
       const mode = trigger.dataset.mode;
       if (mode !== editModeOf(url)) await setEditMode(url, mode);
@@ -1076,24 +1089,18 @@ function bind() {
   $("feedList").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.classList.contains("feed-name-input")) event.target.blur();
   });
-
   $("feedList").addEventListener("focusout", () => setTimeout(flushDeferred, 0));
 
   $("btnDrawerClose").addEventListener("click", closeDrawer);
   $("drawer").addEventListener("click", (e) => { if (e.target === $("drawer")) closeDrawer(); });
   $("btnDrawerOpen").addEventListener("click", async () => {
-    const item = drawerItem;
-    closeDrawer();
-    if (item) await openItem(item);
+    const item = drawerItem; closeDrawer(); if (item) await openItem(item);
   });
   $("btnDrawerDismiss").addEventListener("click", async () => {
-    const item = drawerItem;
-    closeDrawer();
-    if (item) await dismissItem(item);
+    const item = drawerItem; closeDrawer(); if (item) await dismissItem(item);
   });
   $("btnDrawerMute").addEventListener("click", async () => {
-    const item = drawerItem;
-    closeDrawer();
+    const item = drawerItem; closeDrawer();
     if (item) await setEditMode(item.feedUrl, editsActive(item.feedUrl) ? "off" : "on");
   });
   $("btnDrawerCopy").addEventListener("click", async () => {
@@ -1102,9 +1109,7 @@ function bind() {
       await navigator.clipboard.writeText(drawerItem.link || drawerItem.feedUrl);
       $("btnDrawerCopy").textContent = "Copied";
       setTimeout(() => { $("btnDrawerCopy").textContent = "Copy link"; }, 1400);
-    } catch {
-      report("Clipboard is unavailable in this context.");
-    }
+    } catch { report("Clipboard is unavailable in this context."); }
   });
 
   document.addEventListener("keydown", (event) => {
@@ -1124,11 +1129,9 @@ function bind() {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes.settings) {
-      SETTINGS = Object.assign({}, DEFAULTS, changes.settings.newValue || {});
-      applySettings();
-    }
+    if (changes.settings) { SETTINGS = Object.assign({}, DEFAULTS, changes.settings.newValue || {}); applySettings(); }
     if (changes.state) adoptState(changes.state.newValue);
+    if (changes.update) UPDATE = changes.update.newValue || {};
     queueRender();
   });
 
@@ -1140,6 +1143,11 @@ function bind() {
   try {
     bind();
     await refresh();
+
+    const notice = await send("CONSUME_UPDATE_NOTICE");
+    if (notice && notice.version) showToast(`Updated to v${notice.version}. Running the new build.`);
+
+    if (!UPDATE.checkedAt) void checkUpdateNow();
   } catch (error) {
     report("Init: " + ((error && error.message) || error));
   }
