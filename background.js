@@ -11,6 +11,8 @@ const MAX_SEEN = 600;
 const FETCH_TIMEOUT = 15000;
 const CONCURRENCY = 3;
 
+const EDIT_MODES = ["inherit", "on", "off"];
+
 const DEFAULT_SETTINGS = {
   theme: "black",
   checkIntervalMinutes: DEFAULT_INTERVAL,
@@ -22,7 +24,8 @@ const DEFAULT_SETTINGS = {
   showFeedLabel: true,
   relativeTime: true,
   sort: "newest",
-  filterFeed: "all"
+  filterFeed: "all",
+  filterKind: "all"
 };
 
 const ALLOWED_THEMES = ["black", "dim", "light", "terminal"];
@@ -76,6 +79,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ADD_FEED: () => addFeed(message.url, message.name),
     REMOVE_FEED: () => removeFeed(message.url),
     RENAME_FEED: () => renameFeed(message.url, message.name),
+    SET_FEED_EDIT_ALERTS: () => setFeedEditAlerts(message.url, message.mode),
     MARK_READ: () => markRead(message.id),
     MARK_ALL_READ: () => markAllRead(),
     DISMISS_ITEM: () => markRead(message.id),
@@ -109,12 +113,15 @@ function plainObject(value) {
 }
 
 function normalizeFeed(feed) {
-  if (typeof feed === "string" && feed) return { url: feed, name: "", addedAt: 0 };
+  if (typeof feed === "string" && feed) {
+    return { url: feed, name: "", addedAt: 0, editAlerts: "inherit" };
+  }
   if (feed && typeof feed.url === "string" && feed.url) {
     return {
       url: feed.url,
       name: typeof feed.name === "string" ? feed.name : "",
-      addedAt: Number(feed.addedAt) || 0
+      addedAt: Number(feed.addedAt) || 0,
+      editAlerts: EDIT_MODES.includes(feed.editAlerts) ? feed.editAlerts : "inherit"
     };
   }
   return null;
@@ -157,6 +164,7 @@ function sanitizeSettings(raw) {
   if (!["tab", "background"].includes(s.openMode)) s.openMode = "tab";
   if (!["discovered", "feed"].includes(s.timeSource)) s.timeSource = "discovered";
   if (!["newest", "oldest", "feed", "title"].includes(s.sort)) s.sort = "newest";
+  if (!["all", "new", "edited"].includes(s.filterKind)) s.filterKind = "all";
 
   s.renotifyOnUpdate = s.renotifyOnUpdate !== false;
   s.confirmDismiss = s.confirmDismiss !== false;
@@ -182,6 +190,14 @@ async function syncAlarm() {
     periodInMinutes: settings.checkIntervalMinutes,
     delayInMinutes: settings.checkIntervalMinutes
   });
+}
+
+/* Global default, overridden per feed. */
+function resolveEditAlerts(feed, settings) {
+  const mode = feed && feed.editAlerts;
+  if (mode === "on") return true;
+  if (mode === "off") return false;
+  return settings.renotifyOnUpdate !== false;
 }
 
 /* --------------------------------------------------------------- migration */
@@ -216,8 +232,7 @@ async function migrateSeenIfNeeded() {
         setStatus(state, feed.url, false, result.message || "Not an RSS/Atom feed");
         return true;
       }
-      const items = parseItems(result.text).slice(0, MAX_FETCH_ITEMS);
-      seedSeen(state, feed.url, items);
+      seedSeen(state, feed.url, parseItems(result.text).slice(0, MAX_FETCH_ITEMS));
       setStatus(state, feed.url, true, "OK");
       return true;
     });
@@ -269,7 +284,7 @@ async function addFeed(inputUrl, inputName) {
   const name = requested || parseFeedTitle(result.text) || hostnameFromUrl(url) || url;
 
   await mutate((state) => {
-    state.feeds.push({ url, name, addedAt: Date.now() });
+    state.feeds.push({ url, name, addedAt: Date.now(), editAlerts: "inherit" });
     seedSeen(state, url, items);
     state.meta[url] = { etag: result.etag || "", lastModified: result.lastModified || "" };
     setStatus(state, url, true, "OK");
@@ -309,6 +324,21 @@ async function renameFeed(inputUrl, inputName) {
   });
 
   return found ? { ok: true, name } : { ok: false, error: "Feed not found." };
+}
+
+async function setFeedEditAlerts(inputUrl, mode) {
+  const url = normalizeUrl(inputUrl);
+  const value = EDIT_MODES.includes(mode) ? mode : "inherit";
+  let found = false;
+
+  await mutate((state) => {
+    const feed = state.feeds.find((f) => f.url === url || f.url === inputUrl);
+    if (!feed) return false;
+    feed.editAlerts = value;
+    found = true;
+  });
+
+  return found ? { ok: true, mode: value } : { ok: false, error: "Feed not found." };
 }
 
 async function markRead(id) {
@@ -375,7 +405,6 @@ async function resetAll() {
 
 /* ------------------------------------------------------------- check engine */
 
-/* Timeout covers the body read too, not just the headers. */
 async function fetchFeed(url, meta) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
@@ -412,7 +441,7 @@ async function fetchFeed(url, meta) {
 }
 
 async function checkFeeds() {
-  if (checking) return { ok: true, skipped: true, added: 0, updated: 0, checked: 0, errors: 0 };
+  if (checking) return { ok: true, skipped: true, added: 0, updated: 0, suppressed: 0, checked: 0, errors: 0 };
   checking = true;
 
   try {
@@ -422,7 +451,7 @@ async function checkFeeds() {
     if (!feeds.length) {
       await mutate((state) => { state.lastCheckAt = Date.now(); });
       await updateAction();
-      return { ok: true, added: 0, updated: 0, checked: 0, errors: 0 };
+      return { ok: true, added: 0, updated: 0, suppressed: 0, checked: 0, errors: 0 };
     }
 
     const settings = await getSettings();
@@ -439,6 +468,7 @@ async function checkFeeds() {
 
     let added = 0;
     let updated = 0;
+    let suppressed = 0;
     let errors = 0;
 
     await mutate((state) => {
@@ -458,10 +488,14 @@ async function checkFeeds() {
           continue;
         }
 
+        const feed = state.feeds.find((f) => f.url === url);
+        const renotify = resolveEditAlerts(feed, settings);
         const parsed = parseItems(result.text).slice(0, MAX_FETCH_ITEMS);
-        const outcome = applyItems(state, url, parsed, settings.renotifyOnUpdate);
+        const outcome = applyItems(state, url, parsed, renotify);
+
         added += outcome.added;
         updated += outcome.updated;
+        suppressed += outcome.suppressed;
 
         const previous = plainObject(state.meta[url]);
         state.meta[url] = {
@@ -476,7 +510,7 @@ async function checkFeeds() {
     });
 
     await updateAction();
-    return { ok: true, added, updated, checked: feeds.length, errors };
+    return { ok: true, added, updated, suppressed, checked: feeds.length, errors };
   } catch (error) {
     console.error("RSSuperx check failed:", error);
     return { ok: false, error: (error && error.message) || String(error) };
@@ -493,6 +527,7 @@ function applyItems(state, url, parsed, renotify) {
   const rev = state.rev[url];
   let added = 0;
   let updated = 0;
+  let suppressed = 0;
   let seenChanged = false;
 
   for (const item of parsed) {
@@ -518,7 +553,7 @@ function applyItems(state, url, parsed, renotify) {
     if (previous === hash) continue;
 
     rev[id] = hash;
-    if (!renotify) continue;
+    if (!renotify) { suppressed += 1; continue; }
 
     state.items = state.items.filter((i) => !((i.baseId || i.id) === baseId && !i.read));
     if (pushItem(state, `${baseId}@${hash}`, baseId, url, item, "update")) updated += 1;
@@ -531,7 +566,7 @@ function applyItems(state, url, parsed, renotify) {
     if (!keep.has(key)) delete rev[key];
   }
 
-  return { added, updated };
+  return { added, updated, suppressed };
 }
 
 function pushItem(state, fullId, baseId, url, item, kind) {
@@ -729,7 +764,6 @@ function identity(item) {
   return "";
 }
 
-/* Change detector: two independent 32-bit rolls, cheap and synchronous. */
 function revision(item) {
   const basis = [
     item.title || "",
