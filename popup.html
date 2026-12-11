@@ -83,9 +83,8 @@
   body[data-theme="light"] .aurora { opacity: .3; }
   body[data-theme="light"] .grain { opacity: .035; }
 
-  header, nav, main, footer, .drawer, .modal, .toast { position: relative; z-index: 2; }
+  header, nav, main, footer, .drawer, .modal, .toast, .updbar { position: relative; z-index: 2; }
 
-  /* ---- header ---- */
   .top {
     display: flex; align-items: center; gap: 10px;
     padding: 11px 12px 10px; border-bottom: 1px solid var(--line);
@@ -113,7 +112,19 @@
   .iconbtn.spin svg { animation: spin .8s linear infinite; }
   .iconbtn[disabled] { opacity: .5; cursor: default; transform: none; }
 
-  /* ---- tabs ---- */
+  .updbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; font-size: 11.5px;
+    border-bottom: 1px solid color-mix(in srgb, var(--cyan) 34%, var(--line));
+    background: linear-gradient(90deg, color-mix(in srgb, var(--cyan) 14%, transparent), transparent 70%);
+    animation: rise .24s ease both;
+  }
+  .updbar .spark { width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); flex: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 22%, transparent); animation: pulse 1.9s ease-in-out infinite; }
+  .updbar .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .updbar .txt b { color: color-mix(in srgb, var(--cyan) 88%, var(--text)); font-weight: 700; }
+  .updbar .btn.tiny { border-color: color-mix(in srgb, var(--cyan) 45%, var(--line)); }
+
   .tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 60%, transparent); }
   .tab {
     appearance: none; border: 0; background: none; cursor: pointer;
@@ -129,7 +140,6 @@
   .tab i { font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line-soft); color: var(--muted); }
   .tab[aria-selected="true"] i { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 45%, var(--line)); }
 
-  /* ---- stage ---- */
   .stage { flex: 1; min-height: 0; position: relative; }
   .panel { display: none; flex-direction: column; height: 100%; }
   .panel.is-active { display: flex; animation: rise .22s ease both; }
@@ -169,6 +179,7 @@
   .btn:active { transform: translateY(0) scale(.98); }
   .btn[disabled] { opacity: .45; cursor: default; transform: none; }
   .btn.primary { background: var(--grad-action); color: var(--onaction); border-color: transparent; box-shadow: 0 8px 20px -12px var(--signal); }
+  .btn.live { background: var(--grad-live); color: #04202A; border-color: transparent; }
   .btn.danger { background: var(--danger); color: #fff; border-color: transparent; }
   .btn.ghost { background: transparent; }
   .btn.tiny { padding: 4px 8px; font-size: 11px; }
@@ -178,21 +189,16 @@
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--row-gap); }
   .ico { display: inline-flex; }
 
-  /* ================= inbox card ================= */
   .item {
     position: relative; display: block; isolation: isolate;
-    padding: var(--card-pad);
-    border-radius: var(--radius);
+    padding: var(--card-pad); border-radius: var(--radius);
     border: 1px solid var(--line-soft);
     background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface) 72%, var(--bg)));
     overflow: hidden;
     transition: border-color .16s ease, transform .14s ease, box-shadow .2s ease;
     animation: rise .26s ease both;
   }
-  .item::before {
-    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; z-index: 0;
-    background: var(--grad-brand);
-  }
+  .item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; z-index: 0; background: var(--grad-brand); }
   .item::after {
     content: ""; position: absolute; inset: 0; z-index: 0; opacity: 0; pointer-events: none;
     background: radial-gradient(130% 150% at 0% 0%, color-mix(in srgb, var(--signal) 15%, transparent), transparent 62%);
@@ -207,15 +213,8 @@
   .item.is-update::after { background: radial-gradient(130% 150% at 0% 0%, color-mix(in srgb, var(--cyan) 16%, transparent), transparent 62%); }
   .item.is-update:hover { border-color: color-mix(in srgb, var(--cyan) 52%, var(--line)); }
 
-  .hit {
-    position: absolute; inset: 0; z-index: 2;
-    border-radius: inherit; cursor: pointer; outline: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .item:has(.hit:focus-visible) {
-    border-color: var(--cyan);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 30%, transparent);
-  }
+  .hit { position: absolute; inset: 0; z-index: 2; border-radius: inherit; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+  .item:has(.hit:focus-visible) { border-color: var(--cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 30%, transparent); }
   @supports not selector(:has(*)) {
     .item:focus-within { border-color: var(--cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 30%, transparent); }
   }
@@ -242,21 +241,13 @@
   }
 
   .summary {
-    margin: 0;
-    font-size: calc(var(--list-font) - 1.5px); line-height: 1.5;
+    margin: 0; font-size: calc(var(--list-font) - 1.5px); line-height: 1.5;
     color: color-mix(in srgb, var(--muted) 88%, var(--text));
     display: -webkit-box; -webkit-line-clamp: var(--summary-clamp); -webkit-box-orient: vertical; overflow: hidden;
   }
 
-  .foot {
-    display: flex; align-items: center; gap: 6px;
-    padding-right: var(--foot-reserve); min-width: 0;
-    font-size: 10.5px; color: var(--muted);
-  }
-  .src {
-    font-weight: 650; color: color-mix(in srgb, var(--cyan) 76%, var(--text));
-    max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
+  .foot { display: flex; align-items: center; gap: 6px; padding-right: var(--foot-reserve); min-width: 0; font-size: 10.5px; color: var(--muted); }
+  .src { font-weight: 650; color: color-mix(in srgb, var(--cyan) 76%, var(--text)); max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sep { opacity: .45; }
   .when { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .jump { display: inline-flex; opacity: .45; transition: opacity .16s ease, transform .16s ease; }
@@ -266,8 +257,7 @@
   .acts { position: absolute; right: 8px; bottom: 7px; z-index: 3; display: flex; gap: 4px; }
   .mini {
     width: 23px; height: 23px; display: grid; place-items: center; cursor: pointer;
-    border-radius: 7px; border: 1px solid var(--line); background: var(--surface2);
-    color: var(--muted); padding: 0;
+    border-radius: 7px; border: 1px solid var(--line); background: var(--surface2); color: var(--muted); padding: 0;
     transition: color .15s ease, border-color .15s ease, background .15s ease, transform .12s ease;
   }
   .mini svg { width: 13px; height: 13px; }
@@ -275,13 +265,11 @@
   .mini.x:hover { color: var(--crimson); border-color: var(--crimson); }
   .mini.mute:hover { color: var(--cyan); border-color: var(--cyan); }
 
-  /* ================= feed card ================= */
   .feed {
     display: flex; flex-direction: column; gap: 8px;
     padding: var(--row-pad) 10px; border-radius: var(--radius);
     background: var(--surface); border: 1px solid var(--line-soft);
-    animation: rise .26s ease both;
-    transition: border-color .16s ease;
+    animation: rise .26s ease both; transition: border-color .16s ease;
   }
   .feed:hover { border-color: color-mix(in srgb, var(--signal) 34%, var(--line)); }
   .feed.muted-edits { border-style: dashed; }
@@ -302,23 +290,12 @@
 
   .tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
   .tag.new { background: var(--grad-action); color: var(--onaction); }
-  .tag.edit {
-    background: color-mix(in srgb, var(--cyan) 20%, transparent);
-    color: color-mix(in srgb, var(--cyan) 88%, var(--text));
-    border: 1px solid color-mix(in srgb, var(--cyan) 46%, transparent);
-  }
+  .tag.edit { background: color-mix(in srgb, var(--cyan) 20%, transparent); color: color-mix(in srgb, var(--cyan) 88%, var(--text)); border: 1px solid color-mix(in srgb, var(--cyan) 46%, transparent); }
   .tag.zero { background: var(--surface2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); border-color: transparent; }
   .tag.off { opacity: .5; text-decoration: line-through; }
 
-  .seg {
-    display: inline-flex; border: 1px solid var(--line); border-radius: 8px;
-    overflow: hidden; background: var(--surface2);
-  }
-  .seg-btn {
-    border: 0; background: none; color: var(--muted); cursor: pointer;
-    font: inherit; font-size: 10.5px; font-weight: 700; padding: 4px 8px; line-height: 1.2;
-    transition: color .15s ease, background .15s ease;
-  }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface2); }
+  .seg-btn { border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 10.5px; font-weight: 700; padding: 4px 8px; line-height: 1.2; transition: color .15s ease, background .15s ease; }
   .seg-btn + .seg-btn { border-left: 1px solid var(--line); }
   .seg-btn:hover { color: var(--text); background: var(--overlay); }
   .seg[data-mode="inherit"] .seg-btn[aria-pressed="true"] { background: var(--grad-action); color: var(--onaction); }
@@ -334,7 +311,6 @@
   .addgrid { display: grid; grid-template-columns: 1fr 1.5fr auto; gap: 6px; padding: 9px 10px; border-bottom: 1px solid var(--line-soft); }
   .err { grid-column: 1 / -1; color: var(--crimson); font-size: 11px; min-height: 0; }
 
-  /* ================= settings ================= */
   .setrow {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line-soft);
@@ -343,6 +319,7 @@
   .setrow .lbl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setrow .lbl b { font-size: 12px; font-weight: 600; }
   .setrow .lbl span { font-size: 10.5px; color: var(--muted); }
+  .setrow input[type="text"] { max-width: 170px; }
   .setlist { display: flex; flex-direction: column; gap: var(--row-gap); }
   .subhead { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 12px 2px 6px; }
   .subhead:first-child { margin-top: 2px; }
@@ -361,7 +338,6 @@
   .stat span { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .datarow { display: flex; gap: 6px; flex-wrap: wrap; }
 
-  /* ---- footer ---- */
   .status {
     display: flex; align-items: center; gap: 8px; padding: 7px 12px;
     border-top: 1px solid var(--line); font-size: 10.5px; color: var(--muted);
@@ -370,13 +346,9 @@
   .status .dot { width: 7px; height: 7px; }
   .status .right { margin-left: auto; font-variant-numeric: tabular-nums; }
 
-  /* ---- overlays ---- */
   .modal, .drawer { position: absolute; inset: 0; z-index: 40; }
   .modal { display: grid; place-items: center; background: var(--scrim); backdrop-filter: blur(3px); animation: fade .16s ease both; }
-  .card {
-    width: 330px; padding: 16px; border-radius: 16px; background: var(--overlay);
-    border: 1px solid var(--line); box-shadow: var(--shadow); animation: rise .2s ease both;
-  }
+  .card { width: 330px; padding: 16px; border-radius: 16px; background: var(--overlay); border: 1px solid var(--line); box-shadow: var(--shadow); animation: rise .2s ease both; }
   .card h3 { margin: 0 0 6px; font-size: 14px; }
   .card p { margin: 0 0 14px; font-size: 12px; color: var(--muted); line-height: 1.5; word-break: break-word; }
   .card .row { display: flex; gap: 8px; justify-content: flex-end; }
@@ -459,6 +431,15 @@
     <input type="file" id="importFile" accept=".json,application/json" hidden>
   </header>
 
+  <div class="updbar" id="updateBanner" hidden>
+    <span class="spark" aria-hidden="true"></span>
+    <span class="txt" id="updateBannerText"></span>
+    <button class="btn tiny live" id="btnUpdateOpen">Update</button>
+    <button class="mini x" id="btnUpdateDismiss" title="Hide this version" aria-label="Hide this version">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+    </button>
+  </div>
+
   <nav class="tabs" role="tablist">
     <button class="tab" id="tabInbox" role="tab" data-tab="inbox" aria-selected="true">Inbox <i id="tabInboxCount">0</i></button>
     <button class="tab" id="tabFeeds" role="tab" data-tab="feeds" aria-selected="false">Feeds <i id="tabFeedsCount">0</i></button>
@@ -519,6 +500,38 @@
               <option value="comfortable">Comfortable</option>
               <option value="compact">Compact</option>
             </select>
+          </div>
+        </div>
+
+        <div class="subhead">Extension updates</div>
+        <div class="setlist">
+          <div class="setrow accent">
+            <div class="lbl"><b>Version</b><span id="updateStatus">Checking…</span></div>
+            <button class="btn tiny live" id="btnOpenAssistant">Update assistant</button>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Repository</b><span>owner/name on GitHub</span></div>
+            <input type="text" id="updateRepoInput" spellcheck="false" aria-label="Update repository">
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Channel</b><span>Pre-releases are excluded by GitHub's “latest”</span></div>
+            <select id="updateChannelSelect" aria-label="Release channel">
+              <option value="prerelease">Include pre-releases</option>
+              <option value="stable">Stable only</option>
+            </select>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Check automatically</b><span>Uses the GitHub releases API</span></div>
+            <select id="updateHoursSelect" aria-label="Update check interval">
+              <option value="0">Off</option>
+              <option value="6">Every 6 hours</option>
+              <option value="12">Every 12 hours</option>
+              <option value="24">Once a day</option>
+            </select>
+          </div>
+          <div class="setrow">
+            <div class="lbl"><b>Check now</b><span>Query GitHub immediately</span></div>
+            <button class="btn tiny" id="btnCheckUpdate">Check</button>
           </div>
         </div>
 
